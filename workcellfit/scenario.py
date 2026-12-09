@@ -24,7 +24,7 @@ from workcellfit.placement import BaseGrid, PlacementCriteria
 from workcellfit.tasks import Seam
 from workcellfit.transform import transform
 
-TOP_LEVEL = ("name", "robot", "tool", "part", "seam", "search", "criteria", "run")
+TOP_LEVEL = ("name", "robot", "tool", "part", "seam", "search", "criteria", "path", "run")
 NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 
 
@@ -101,6 +101,20 @@ def _resample(points: np.ndarray, spacing: float) -> np.ndarray:
 
 
 @dataclass(frozen=True)
+class PathSettings:
+    """Settings for the path-continuous check (plan 6.3)."""
+
+    max_joint_jump_deg: float = 40.0
+    seeds_per_layer: int = 2
+
+    def __post_init__(self) -> None:
+        if not 0.0 < self.max_joint_jump_deg <= 180.0:
+            raise ValueError("path.max_joint_jump_deg must be in (0, 180]")
+        if not 0 <= self.seeds_per_layer <= 6:
+            raise ValueError("path.seeds_per_layer must be between 0 and 6")
+
+
+@dataclass(frozen=True)
 class Scenario:
     """One search, ready to run."""
 
@@ -113,6 +127,7 @@ class Scenario:
     tcp_offset: np.ndarray
     seed: int = 0
     restarts: int = 3
+    path: PathSettings | None = None
 
 
 def parse_scenario(document: Any) -> Scenario:
@@ -195,6 +210,10 @@ def _build(scenario: dict) -> Scenario:
         ),
     )
 
+    path = None
+    if "path" in scenario:
+        path = _path_settings(scenario["path"])
+
     run = _mapping(scenario.get("run"), "run", optional=("seed", "restarts"))
     seed = _integer(run.get("seed", 0), "run.seed", 0, 2**32 - 1)
     restarts = _integer(run.get("restarts", 3), "run.restarts", 1, 12)
@@ -209,7 +228,23 @@ def _build(scenario: dict) -> Scenario:
         tcp_offset=tcp_offset,
         seed=seed,
         restarts=restarts,
+        path=path,
     )
+
+
+def _path_settings(value: Any) -> PathSettings:
+    spec = _mapping(value, "path", optional=("max_joint_jump_deg", "seeds_per_layer"))
+    try:
+        return PathSettings(
+            max_joint_jump_deg=_number(
+                spec.get("max_joint_jump_deg", 40.0), "path.max_joint_jump_deg"
+            ),
+            seeds_per_layer=_integer(
+                spec.get("seeds_per_layer", 2), "path.seeds_per_layer", 0, 6
+            ),
+        )
+    except ValueError as exc:
+        raise ScenarioError(str(exc)) from None
 
 
 def load_scenario(path: str | Path) -> Scenario:

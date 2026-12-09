@@ -447,7 +447,17 @@ Recorded December 2026.
 - The DH cross-check in `tests/test_ur10e.py` uses parameters from the same URDF data. It catches parser and transform errors, but it is not fully independent.
 - The independent oracle is `roboticstoolbox-python`, an optional `oracle` extra. It is not installed, so our forward and inverse kinematics are not yet cross-checked against a third-party implementation.
 
-### 16.7 Working rhythm
+### 16.7 Path continuity
+
+Implemented December 2026.
+
+- `workcellfit/pathik.py` checks a base pose with a layered graph and dynamic programming (plan 6.3). Each layer holds the IK solutions of every spin sample at one waypoint. An edge joins two solutions when no single joint turns more than `max_joint_jump_deg` between them; the edge cost is the joint-space distance.
+- Failures keep the per-point reasons `unreachable` and `joint_limit`, and add `discontinuous` when both waypoints are reachable but no single motion joins them.
+- Scenario settings: a `path:` block with `max_joint_jump_deg` (default 40) and `seeds_per_layer` (default 2). Without the block the CLI uses the faster per-point grid check and says so.
+- The check is slower than the per-point check, because every waypoint is solved for several seeds and frames.
+- Collisions are still not checked, so a continuous path can pass through a fixture.
+
+### 16.8 Working rhythm
 
 - Sequential part-time work at roughly 8 to 10 hours per week, with no fixed deadline.
 - The week ranges in the Section 11 roadmap are indicative guides, not commitments.

@@ -27,6 +27,7 @@ CSV_FIELDS = (
     "reach_fraction",
     "joint_margin",
     "min_manipulability",
+    "max_joint_step_deg",
     "failures",
 )
 
@@ -57,6 +58,11 @@ def result_records(results: list[PlacementResult]) -> list[dict]:
                     if result.min_manipulability is None
                     else float(result.min_manipulability)
                 ),
+                "max_joint_step_deg": (
+                    None
+                    if getattr(result, "max_joint_step", None) is None
+                    else round(float(result.max_joint_step) * 180.0 / math.pi, 4)
+                ),
                 "failures": [{"index": item.index, "reason": item.reason} for item in result.failures],
             }
         )
@@ -79,7 +85,9 @@ def results_document(scenario: Scenario, results: list[PlacementResult]) -> dict
                 "joint_limit_margin": scenario.criteria.joint_limit_margin,
             },
         },
-        "not_checked": ["collision", "path_continuity", "work_angle_cone"],
+        "not_checked": ["collision", "work_angle_cone"],
+        "checked": ["reach", "joint_limits"]
+        + (["path_continuity"] if scenario.path is not None else []),
         "summary": {
             "candidates": len(records),
             "feasible": sum(record["feasible"] for record in records),

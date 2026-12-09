@@ -1,0 +1,28 @@
+# Straight seam with the path-continuous check switched on.
+# Run: python -m workcellfit scenarios/path_seam.yaml --out results
+name: path_seam
+robot: ur10e
+
+seam:
+  waypoints_m:
+    - [0.50, 0.00, 0.50]
+    - [0.60, 0.00, 0.50]
+    - [0.70, 0.00, 0.50]
+  torch_axis: [0.0, 0.0, -1.0]
+  spin_samples: 6
+
+search:
+  x_m: [0.0, 0.0]
+  y_m: [0.0, 0.0]
+  z_m: [0.0, 0.0]
+  yaw_deg: [0.0, 0.0]
+
+# A path exists only when no single joint turns more than this between
+# neighbouring waypoints.
+path:
+  max_joint_jump_deg: 40.0
+  seeds_per_layer: 2
+
+run:
+  seed: 0
+  restarts: 2

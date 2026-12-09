@@ -32,6 +32,7 @@ from workcellfit.transform import invert
 
 UNREACHABLE = "unreachable"
 JOINT_LIMIT = "joint_limit"
+DISCONTINUOUS = "discontinuous"
 
 
 @dataclass(frozen=True)
@@ -102,7 +103,7 @@ def max_reach(model: RobotModel) -> float:
     return best
 
 
-def _joint_margin(model: RobotModel, q: np.ndarray) -> float:
+def joint_margin(model: RobotModel, q: np.ndarray) -> float:
     """Smallest distance to a joint limit as a fraction of that joint's range."""
     smallest = np.inf
     for value, joint in zip(q, model.movable_joints):
@@ -188,14 +189,14 @@ def evaluate_targets(
             if q is not None
         ]
         reach_margin = min(radius / reach for radius in radii) if reach > 0.0 else None
-        joint_margin = min(_joint_margin(model, q) for q in solutions if q is not None)
+        limit_margin = min(joint_margin(model, q) for q in solutions if q is not None)
         manipulability = min(
             yoshikawa(jacobian_from_state(model, forward_kinematics(model, q)))
             for q in solutions
             if q is not None
         )
     else:
-        reach_margin = joint_margin = manipulability = None
+        reach_margin = limit_margin = manipulability = None
 
     return PlacementResult(
         base_pose=base_pose,
@@ -203,7 +204,7 @@ def evaluate_targets(
         failures=tuple(failures),
         solutions=tuple(solutions),
         reach_margin=reach_margin,
-        joint_margin=joint_margin,
+        joint_margin=limit_margin,
         min_manipulability=manipulability,
         required_pass_rate=criteria.required_waypoint_pass_rate,
     )

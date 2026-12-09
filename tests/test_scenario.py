@@ -54,6 +54,22 @@ def test_reversed_bounds_are_rejected():
         parse_scenario(document)
 
 
+def test_path_block_is_optional():
+    assert parse_scenario(minimal()).path is None
+    document = minimal()
+    document["path"] = {"max_joint_jump_deg": 30.0, "seeds_per_layer": 1}
+    settings = parse_scenario(document).path
+    assert settings.max_joint_jump_deg == 30.0
+    assert settings.seeds_per_layer == 1
+
+
+def test_path_block_rejects_a_bad_jump():
+    document = minimal()
+    document["path"] = {"max_joint_jump_deg": 0.0}
+    with pytest.raises(ScenarioError, match="max_joint_jump_deg"):
+        parse_scenario(document)
+
+
 def test_name_cannot_escape_a_directory():
     document = minimal()
     document["name"] = "../escape"

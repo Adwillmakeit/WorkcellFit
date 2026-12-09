@@ -17,6 +17,7 @@ import sys
 import numpy as np
 
 from workcellfit.export import write_results
+from workcellfit.pathik import evaluate_path
 from workcellfit.placement import search_placements
 from workcellfit.robots.catalog import load_robot
 from workcellfit.scenario import ScenarioError, load_scenario
@@ -54,16 +55,34 @@ def main(argv: list[str] | None = None) -> int:
         if args.restarts is not None:
             scenario = dataclasses.replace(scenario, restarts=args.restarts)
         model = load_robot(scenario.robot, args.robot_dir)
-        results = search_placements(
-            model,
-            scenario.seam,
-            scenario.grid,
-            part_pose=scenario.part_pose,
-            criteria=scenario.criteria,
-            tcp_offset=scenario.tcp_offset,
-            restarts=scenario.restarts,
-            seed=scenario.seed,
-        )
+        if scenario.path is None:
+            results = search_placements(
+                model,
+                scenario.seam,
+                scenario.grid,
+                part_pose=scenario.part_pose,
+                criteria=scenario.criteria,
+                tcp_offset=scenario.tcp_offset,
+                restarts=scenario.restarts,
+                seed=scenario.seed,
+            )
+        else:
+            rng = np.random.default_rng(scenario.seed)
+            results = [
+                evaluate_path(
+                    model,
+                    scenario.seam,
+                    base_pose,
+                    part_pose=scenario.part_pose,
+                    criteria=scenario.criteria,
+                    tcp_offset=scenario.tcp_offset,
+                    restarts=scenario.restarts,
+                    rng=rng,
+                    max_joint_jump=np.radians(scenario.path.max_joint_jump_deg),
+                    seeds_per_layer=scenario.path.seeds_per_layer,
+                )
+                for base_pose in scenario.grid.poses()
+            ]
     except (ScenarioError, ValueError, FileNotFoundError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -82,7 +101,10 @@ def main(argv: list[str] | None = None) -> int:
         if best.min_manipulability is not None:
             line += f", min manipulability={best.min_manipulability:.4f}"
         print(line)
-    print("Collision and path continuity are not checked.")
+    if scenario.path is None:
+        print("Collision and path continuity are not checked.")
+    else:
+        print("Collision is not checked. Path continuity is checked.")
 
     if args.out:
         json_path, csv_path = write_results(args.out, scenario, results)

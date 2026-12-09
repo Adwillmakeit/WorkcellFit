@@ -41,7 +41,8 @@ def test_cli_exports_json_and_csv(tmp_path, capsys):
     assert document["scenario"]["name"] == "tiny"
     assert document["scenario"]["robot"] == "ur10e"
     assert document["scenario"]["seed"] == 1
-    assert document["not_checked"] == ["collision", "path_continuity", "work_angle_cone"]
+    assert document["not_checked"] == ["collision", "work_angle_cone"]
+    assert document["checked"] == ["reach", "joint_limits"]
     assert document["summary"]["candidates"] == 1
     assert len(document["results"]) == 1
 
