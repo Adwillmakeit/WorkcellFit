@@ -1,0 +1,33 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "workcellfit"
+version = "0.1.0"
+description = "Robot reachability and base-placement tool for welding cells"
+requires-python = ">=3.11"
+# PyBullet and roboticstoolbox-python are optional; see PROJECT.md section 16.5.
+# The reachability engine installs and runs without them.
+dependencies = [
+    "numpy",
+    "scipy",
+    "pytest",
+    "pyyaml",
+    "matplotlib",
+]
+
+[project.optional-dependencies]
+collision = ["pybullet"]
+oracle = ["roboticstoolbox-python"]
+
+[tool.setuptools.packages.find]
+include = ["workcellfit*"]
+
+[tool.setuptools.package-data]
+"workcellfit.web" = ["static/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"

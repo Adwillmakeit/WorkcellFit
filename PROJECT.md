@@ -1,0 +1,455 @@
+# WorkcellFit: Robot Reachability and Base-Placement Tool for Welding Cells
+
+*Project plan and technical design. Prepared December 2026.*
+
+## 1. Summary
+
+WorkcellFit is a Python engine, with a thin interactive 3D viewer, that answers one engineering question:
+
+> Given a part with a weld seam, some fixtures, and a catalog of industrial robots with real kinematics, **where can each robot be mounted so that the entire seam is reachable, collision-free, and robust to installation error, and how do the options trade off?**
+
+The project is deliberately narrow. It replaces the broader "Workspace Robot Optimization and Decision Support System" idea (cost models, ML suitability prediction, energy, multi-robot throughput) with a smaller system that has real engineering depth: kinematics, path-continuous inverse kinematics, collision checking, optimization, uncertainty, and independent validation.
+
+**Split of effort:** about 80% engine and validation, about 20% visualization.
+
+**Target outcome after roughly 20 weeks of part-time work:**
+
+- An open-source Python library with a command-line interface and a scenario file format.
+- A benchmark of 10 to 20 scenarios, validated against manufacturer datasheets and an independent tool (RoboDK or MoveIt).
+- A small interactive 3D viewer for demos.
+- A short technical report suitable for a portfolio, and possibly a workshop paper.
+
+Locked technical decisions taken so far are recorded in Section 16. Where that section contradicts anything earlier in this document, Section 16 is authoritative.
+
+## 2. Problem Statement
+
+### 2.1 The core question
+
+For a fixed-base industrial arm performing a continuous process (welding, gluing, deburring, inspection), the base pose determines whether the whole path is feasible. A pose that reaches every point individually may still fail because:
+
+- the arm has to flip configuration (for example elbow up to elbow down) midway through the seam,
+- a wrist singularity occurs near a seam point,
+- a joint limit is hit,
+- the robot or tool collides with a fixture or the part,
+- the placement is feasible only at an exact position that real installation cannot guarantee.
+
+In practice this is still solved largely by iterative testing and engineering intuition inside expensive simulation tools.
+
+### 2.2 Formal statement
+
+**Inputs**
+
+- Robot model R: URDF-based kinematic chain, joint limits, link geometry, payload and reach from the datasheet.
+- Tool model: tool-center-point (TCP) offset and a collision shape.
+- Part and fixtures: 3D geometry (primitives first, meshes later).
+- Seam: an ordered list of target frames with process tolerances (work angle, travel angle, free rotation about the torch axis).
+- Search space for the base pose: bounds on x, y, z, and yaw (and optionally tilt for ceiling or wall mounting).
+- Uncertainty model: standard deviations for base-position and part-position error.
+
+**Outputs**
+
+- The set of feasible base poses for each robot.
+- For each feasible pose: reach margin, minimum manipulability along the seam, joint-limit margin, collision clearance, and a robustness score.
+- For each infeasible candidate: which seam points fail and why (unreachable, singular, joint limit, collision, discontinuity).
+- A Pareto set of trade-offs (for example robustness against footprint against dexterity).
+
+## 3. Why This Is Worth Building
+
+### 3.1 Existing tools and where this fits
+
+- **Siemens Process Simulate** advertises automatic robot placement and reach testing and cycle-time and energy optimization, and its advanced tier adds weld-specific approach-angle optimization. It is a mature, expensive, CAD-centred platform.
+- **RoboDK** provides reachability analysis, swept-volume generation, and cycle-time estimation as add-ins, with a large robot library. It is strong for simulation and offline programming.
+- **Visual Components** targets cell layout, material flow, and offline programming.
+- **Reuleaux** (open source, ROS-Industrial) builds voxelized reachability maps from URDFs and finds base placements, mainly aimed at mobile manipulation.
+- **Research:** capability maps (Zacharias et al.), inverse reachability maps, a compact 4D reachability map (RM4D), multi-objective base placement for coverage tasks, and particle-swarm placement with a robustness criterion for a Fanuc CRX collaborative robot.
+
+The common thread is that these tools assume a detailed cell model and an already-chosen robot, or they target mobile manipulators rather than fixed welding cells.
+
+### 3.2 Positioning
+
+WorkcellFit does not try to out-simulate RoboDK or Process Simulate. Its angle is a lightweight, scriptable, explainable **screening** tool that:
+
+1. works from sparse inputs,
+2. reports constraint-level reasons for failure,
+3. quantifies robustness to installation error,
+4. is open, reproducible, and benchmarked.
+
+### 3.3 What you gain
+
+The project exercises skills that transfer across robotics, automation, and software roles: spatial mathematics, kinematics, numerical methods, geometric computation, optimization, uncertainty analysis, testing, and validation. It is not locked to automotive. The same engine handles painting, gluing, deburring, inspection, and any path-following task.
+
+## 4. Scope
+
+### 4.1 In scope
+
+- 3 to 5 articulated robots (for example one UR cobot, one small and one mid-size Fanuc, ABB, or KUKA arm), loaded from URDFs.
+- Forward and inverse kinematics, validated.
+- Reachability maps and inverse-map base search.
+- Seam tasks with orientation tolerance and path continuity.
+- 3D collision checking (links, tool, fixtures, part).
+- Placement search: grid baseline, then an evolutionary or swarm optimizer for comparison.
+- Robustness analysis by Monte Carlo.
+- Failure explanations.
+- Scenario files, CLI, tests, benchmark.
+- A minimal interactive viewer.
+
+### 4.2 Out of scope (list as future work)
+
+- ML suitability prediction and general ML-based performance prediction.
+- Total cost of ownership, energy, and maintenance modelling.
+- Throughput and discrete-event production simulation.
+- Multi-robot task allocation and time-space interference.
+- Full motion planning, dynamics, and real cycle-time estimation.
+- Safety certification claims (ISO 10218, ISO/TS 15066).
+- Web application features such as user accounts and a database.
+
+## 5. System Architecture
+
+### 5.1 Modules
+
+| Module | Responsibility |
+| --- | --- |
+| `robots` | Load URDFs and datasheet metadata; expose kinematic chain, joint limits, link geometry, TCP |
+| `kinematics` | Forward kinematics, Jacobian, analytic IK where available, numerical IK fallback, manipulability |
+| `reachability` | Voxelized capability map per robot; forward and inverse queries; cached to disk |
+| `tasks` | Seam representation, tolerance cones, free-spin sampling |
+| `pathik` | Path-continuous IK (layered graph and dynamic programming) |
+| `collision` | PyBullet wrapper; robot-versus-environment, tool-versus-part and self-collision checks, reporting clearance distances |
+| `placement` | Candidate generation, filtering, grid search, optimizer wrappers |
+| `robustness` | Perturbation sampling and feasibility-probability estimation |
+| `scoring` | Metrics, Pareto filtering, ranking |
+| `explain` | Per-point failure reasons and suggested fixes |
+| `io` | Scenario parsing, result export (JSON and CSV), report generation |
+| `viewer` | Static or lightly served 3D visualization of results |
+
+### 5.2 Data flow
+
+1. Load scenario and robot.
+2. Load or build the reachability map for that robot.
+3. Generate candidate base poses and filter them with the map.
+4. For survivors, run path-continuous IK along the seam with collision checks.
+5. Compute metrics, run the robustness analysis, and filter to a Pareto set.
+6. Export results and explanations; optionally open the viewer.
+
+### 5.3 Technology
+
+- **Language and approved dependencies:** Python 3.11. The whole approved set is `numpy`, `scipy`, `pytest`, `pyyaml`, `matplotlib`, `pybullet`. Nothing else is installed without approval (Section 16.1), so the engine must be expressible in these.
+- **Kinematics:** forward kinematics, the geometric Jacobian, and inverse kinematics are implemented in this repository on top of NumPy and SciPy. No kinematics library is a runtime dependency; owning the numerics is a learning goal and a correctness goal, since we validate it ourselves.
+- **IK numerics:** analytic solutions where the arm allows them (Pieper for a 6R arm with a spherical wrist), damped least squares with multiple restarts as the general fallback, all written here. SciPy supplies linear algebra and least-squares building blocks, not the solver policy.
+- **Test oracle:** `roboticstoolbox-python` is used inside tests only, to cross-check our FK and IK against an independent implementation. It is a test-only extra and must never be imported by engine modules.
+- **Collision:** PyBullet for robot-versus-environment, tool-versus-part, and self-collision checks, reporting clearance as a distance. PyBullet is an optional extra and is not installed; collision checking is not implemented (Section 16.5). If it will not install on the target machine, stop and report it; only then consider `python-fcl` or `trimesh`, and record the change in Section 16.
+- **Optimization:** written here as well — the exhaustive grid baseline first, then CMA-ES or particle swarm implemented in-repository and compared against it on evaluation count. No optimizer package is pulled in for this.
+- **Data:** YAML scenarios (`pyyaml`), JSON and CSV results, and NumPy `.npz` caches for reachability maps. No database, and no Parquet until an approved dependency provides it.
+- **Viewer and figures:** `matplotlib` for static figures, and a small static HTML/JS page that loads the exported results JSON so the demo needs no backend. Any third-party JS library or optional live-server wrapper is proposed and approved before use, not assumed.
+- **Quality:** `pytest` for unit and validation tests, type hints throughout, continuous integration on GitHub running the test suite.
+- **Hardware:** an i5 laptop with 8 GB RAM is sufficient because the expensive step (map construction) is done once per robot and cached.
+
+### 5.4 Example scenario file
+
+```yaml
+name: l_seam_on_plate
+robot: ur10e
+tool:
+  tcp_offset_m: [0.0, 0.0, 0.25]
+  collision: capsule
+  radius_m: 0.03
+  length_m: 0.25
+part:
+  mesh: parts/plate_300x200.stl
+  pose: {xyz: [0.8, 0.0, 0.9], rpy_deg: [0, 0, 0]}
+fixtures:
+  - type: box
+    size_m: [0.4, 0.3, 0.1]
+    pose: {xyz: [0.8, 0.0, 0.8], rpy_deg: [0, 0, 0]}
+seam:
+  waypoints_m:            # ordered, in part frame
+    - [0.00, 0.00, 0.00]
+    - [0.20, 0.00, 0.00]
+    - [0.20, 0.15, 0.00]
+  spacing_m: 0.005
+  work_angle_deg: {nominal: 45, tol: 10}
+  travel_angle_deg: {nominal: 10, tol: 10}
+  free_spin_about_torch_axis: true
+search:
+  x_m: [-1.2, 0.2]
+  y_m: [-0.8, 0.8]
+  z_m: [0.0, 0.0]
+  yaw_deg: [-180, 180]
+  step_m: 0.05
+  step_yaw_deg: 15
+uncertainty:
+  base_pos_sigma_mm: 5
+  base_yaw_sigma_deg: 0.5
+  part_pos_sigma_mm: 3
+  samples: 500
+```
+
+## 6. Technical Design
+
+### 6.1 Robot models and kinematics
+
+Load URDFs from ROS-Industrial support packages (Universal Robots, KUKA, Fanuc, ABB, Motoman). Cross-check joint limits, reach, and payload against manufacturer datasheets, since community URDFs can be approximate.
+
+- **Forward kinematics:** product of transforms along the chain.
+- **Jacobian:** geometric Jacobian for velocity mapping and singularity analysis.
+- **Inverse kinematics:** analytic where the geometry allows (a 6R arm with a spherical wrist has closed-form solutions via Pieper's approach); otherwise damped least squares with multiple random restarts to enumerate configuration branches.
+- **Dexterity:** Yoshikawa manipulability, condition number of the Jacobian, and distance to joint limits.
+- **Self-test:** IK round trip (FK of IK solutions reproduces the target within 1e-6) on thousands of random targets.
+
+### 6.2 Seam task model
+
+A welding torch is rotationally symmetric about its axis, so the process does not care about spin about that axis. A 6-axis robot therefore has a redundant degree of freedom on a 5-DOF task. Each waypoint becomes a set of acceptable frames:
+
+- position fixed on the seam,
+- torch axis within a cone defined by work-angle and travel-angle tolerances,
+- spin about the torch axis free (sampled, for example every 10 to 15 degrees).
+
+This is what makes the problem richer than point reachability and is the technical heart of the project.
+
+### 6.3 Path-continuous IK
+
+Per-point reachability is not enough. Build a layered graph:
+
+1. Sample waypoints along the seam (for example every 5 mm).
+2. At each waypoint, enumerate candidate frames (tolerance samples times spin samples) and all IK solutions for each. Discard solutions that violate joint limits or collide.
+3. Connect solutions between consecutive waypoints with edges weighted by joint-space distance, and forbid edges whose joint jump exceeds a threshold (this prevents configuration flips).
+4. Find the minimum-cost path through the layers with dynamic programming (Viterbi style).
+5. If no path exists, the base pose fails; record the layer where the graph broke and why.
+
+The cost can also include a manipulability penalty so that the chosen path stays away from singularities.
+
+### 6.4 Reachability maps and base search
+
+- **Map construction:** voxelize the space around the robot; sample poses per voxel; run IK; store reachability and quality (manipulability) per voxel and per orientation bin.
+- **Inverse query:** for a world-frame seam waypoint, the set of base poses that can reach it is the inverted set of robot-frame poses. Intersecting these across waypoints gives a coarse feasible region.
+- **Use:** the map is a fast pre-filter. Final feasibility is always confirmed with the full path-continuous IK and collision check, so map resolution errors cannot produce false positives.
+- **Candidates:** a regular grid over (x, y, yaw) first; this is cheap and a strong baseline.
+
+### 6.5 Collision checking
+
+Use an existing library rather than writing one. Start with robot links as capsules and fixtures as boxes; move to meshes with convex decomposition once the pipeline works. Check robot-versus-environment, tool-versus-part (allowing intended contact at the seam), and self-collision. Report minimum clearance, not just a boolean.
+
+### 6.6 Optimization
+
+- **Baseline:** exhaustive grid with the reachability pre-filter.
+- **Comparison:** CMA-ES or particle-swarm search on the continuous base pose, with infeasibility handled by penalty or constraint.
+- **Multi-objective:** NSGA-II over robustness, footprint or distance-from-part, and minimum manipulability. Present the Pareto set, not a single score.
+- **Research question for the report:** how much does the optimizer improve on the grid, and at what cost in evaluations?
+
+### 6.7 Scoring metrics
+
+| Metric | Meaning |
+| --- | --- |
+| Reach margin | Smallest fraction of maximum reach used along the seam |
+| Min manipulability | Lowest Yoshikawa value along the chosen path |
+| Joint-limit margin | Smallest normalized distance to any joint limit |
+| Collision clearance | Smallest distance between robot or tool and obstacles |
+| Robustness | Fraction of perturbed samples that remain feasible |
+| Tolerated error | Largest base offset that keeps feasibility above a threshold |
+| Footprint proxy | Base distance from the part or cell reference |
+
+### 6.8 Robustness analysis
+
+Real bases are not installed exactly and parts are not positioned exactly. For each shortlisted placement:
+
+1. Sample perturbations of base pose and part pose from the uncertainty model.
+2. Re-run the feasibility check (use the cached map and a reduced seam sampling for speed).
+3. Report the feasibility fraction and a tolerated-error radius.
+
+This turns binary reachable-or-not into a margin-aware recommendation, which is closer to how engineers actually reason.
+
+### 6.9 Explanations
+
+Each failure is categorized (unreachable, singularity, joint limit, collision, discontinuity) and located (which waypoint range). Where possible, suggest the nearest fix, for example "moving the base 0.25 m toward +x removes the collision at waypoints 40 to 52 but pushes waypoint 118 beyond reach." Explanations are generated from the diagnostics the engine already computes, not from ML.
+
+## 7. Mathematics and Concepts to Learn
+
+| Topic | Why it is needed |
+| --- | --- |
+| Rotation matrices, quaternions, SE(3) transforms | Every pose, frame, and tolerance |
+| DH parameters or product of exponentials | Describing the kinematic chain |
+| Manipulator Jacobian | Velocity mapping, singularities, manipulability |
+| Numerical IK (Newton, damped least squares) | General IK and branch enumeration |
+| Pieper's criterion and analytic IK | Fast, exhaustive solutions for common arms |
+| Singularities and configuration branches | Understanding path discontinuities |
+| Dynamic programming | Path-continuous IK |
+| Bounding volumes, GJK, broad and narrow phase | Understanding collision libraries |
+| Constrained and evolutionary optimization | Placement search |
+| Multi-objective optimization, Pareto dominance | Trade-off analysis |
+| Monte Carlo and basic statistics | Robustness estimation |
+
+Suggested resources: Peter Corke's *Robotics, Vision and Control* and the Robotics Toolbox documentation; Lynch and Park's *Modern Robotics* (and its free lectures); the Reuleaux and RM4D papers for reachability; Deb's NSGA-II paper and Hansen's CMA-ES tutorial for optimization and Pareto filtering, both of which are implemented in-repo rather than imported (Section 5.3).
+
+## 8. Data Sources
+
+- **Kinematics and meshes:** ROS-Industrial support packages (Universal Robots, KUKA, Fanuc, ABB, Motoman). Check licenses for meshes.
+- **Specifications:** manufacturer datasheets for payload, reach, repeatability, axis ranges, and working-envelope diagrams.
+- **Reach ground truth:** the published working-range drawings in datasheets.
+- **Scenarios:** parameterized and generated by you, and described as synthetic. Do not present them as real factory data.
+- **Prices (only if you add cost later):** treat as assumptions with ranges and label the source of each figure.
+
+## 9. Validation Plan
+
+Validation is what separates this from a toy. Plan it as a first-class deliverable.
+
+1. **Kinematic correctness:** IK round-trip tests; FK against a reference library; unit tests for transforms.
+2. **Datasheet check:** computed envelope against the manufacturer reach diagram; target agreement within a few percent of stated reach.
+3. **Cross-tool agreement:** run identical scenes in RoboDK (via its API) or MoveIt and compare per-pose reachability and per-seam feasibility. Check licensing and trial terms before relying on RoboDK or any commercial tool.
+4. **Literature reproduction:** reproduce a reachability-map result from Reuleaux or a base-placement paper on a comparable robot.
+5. **Self-consistency (no collision yet):** any placement reported as feasible must pass a dense independent check, and perturbations within the claimed tolerated error must remain feasible.
+6. **Benchmark suite (10 to 20 scenarios):** flat plate with a straight seam, L-shaped seam, circular seam, box edges, tube-to-plate, each with and without obstacles, run on at least two robots.
+7. **Expert review:** a short case study reviewed by a robotics professor or an automation engineer.
+
+Report agreement as numbers (for example percent of candidate poses where the tools agree) and discuss every disagreement honestly.
+
+## 10. The Viewer (the 20%)
+
+Keep it small and useful for demos and debugging:
+
+- Robot, part, seam, and fixtures in 3D.
+- A heatmap of base positions colored by score.
+- Click or slider to choose a base pose and animate the robot along the seam; points that fail are highlighted with the reason.
+- A table of the Pareto set.
+
+Implement it as a static page that loads exported JSON, so it needs no backend and adds no dependency. A live-server wrapper is out of scope: if one is ever wanted, it is proposed and approved first, like any other package.
+
+## 11. Roadmap
+
+| Weeks | Focus | Exit criteria |
+| --- | --- | --- |
+| 1 to 4 | Foundations: transforms, FK, Jacobian, IK for one 6R arm | IK round-trip tests pass; computed envelope matches the datasheet |
+| 5 to 8 | Reachability map, base search, collision, scenario format | CLI runs a scenario and returns feasible base poses |
+| 9 to 12 | Seam model, tolerance and free spin, path-continuous IK, scoring, explanations | Straight and L-shaped seams solved; failures explained |
+| 13 to 16 | Robustness, second and third robot, optimizer comparison, benchmark versus RoboDK or MoveIt | Benchmark table with agreement numbers |
+| 17 to 20 | Viewer, README, figures, report | Public repo, demo recording, written report |
+
+If time runs short, cut extra robots and the optimizer comparison. Do not cut validation.
+
+## 12. Risks and Mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| IK appears correct but is wrong | Round-trip tests, datasheet check, and cross-tool comparison early |
+| Path-continuous IK gets stuck in implementation detail | Start with one robot, a flat plate, and a straight seam |
+| Collision work balloons | Use PyBullet or python-fcl; start with primitives |
+| Process realism (cables, positioners, external axes) is missing | State it as a limitation; the tool is a screening aid |
+| Over-claiming feasibility | Use conservative margins and report uncertainty; never present output as certified |
+| Scope creep, especially UI work | Fix the viewer to a small spec and do it last |
+| No commercial software access | Use datasheets, MoveIt, and the literature as validators |
+
+## 13. Resume and Portfolio
+
+### 13.1 Example bullets (fill in measured numbers only)
+
+- Built a Python engine for robot base placement in welding cells, using orientation-tolerant, path-continuous inverse kinematics and 3D collision checking across multiple industrial arms loaded from URDFs.
+- Implemented a Monte Carlo robustness metric for installation and part-position error and compared grid search with CMA-ES for placement optimization.
+- Validated reachability results against manufacturer datasheets and an independent simulator on N benchmark scenarios (X% agreement).
+- Released an open-source library with CLI, scenario format, tests, and an interactive 3D viewer.
+
+### 13.2 README outline
+
+1. One-paragraph problem statement and a hero figure.
+2. Quick start (install, run an example).
+3. Scenario format.
+4. How it works (short version of Section 6).
+5. Validation results and limitations.
+6. Roadmap and citations.
+
+### 13.3 Possible paper angle
+
+A workshop or student-symposium paper could present the open benchmark and the evaluation of placement optimizers on path-following tasks, with a robustness analysis. Be honest about novelty relative to existing reachability and base-placement work, and cite it.
+
+## 14. Future Work
+
+- Learned reachability surrogate (neural capability map) trained on engine output, evaluated for speed versus accuracy and failure modes. This is the most defensible place to add ML.
+- Multi-robot configurations with task allocation and time-space interference.
+- External axes and positioners as extra optimization variables.
+- Motion planning and realistic cycle-time estimation validated against simulators.
+- Cost and lifecycle modelling with clearly labelled assumptions.
+- Export to RoboDK or ROS 2 for downstream simulation.
+
+## 15. First-Week Checklist
+
+1. Create the repository, virtual environment, and a basic test setup.
+2. Load a UR5 or UR10e URDF and compute FK.
+3. Sample random joint angles within limits and plot the end-effector points.
+4. Compare the envelope radius with the datasheet reach.
+5. Write the first unit tests (transform composition, FK of a known pose).
+6. Skim the Reuleaux paper and the RM4D abstract to see how reachability maps are structured.
+
+If the datasheet check works within the first week or two, the rest of the plan is realistic for your level.
+
+## 16. Decisions
+
+Locked choices, recorded December 2026. Where this section conflicts with earlier text, this section wins.
+
+### 16.1 Stack
+
+- **Python 3.11.**
+- **Dependencies:** `numpy`, `scipy`, `pytest`, `pyyaml`, `matplotlib`, `pybullet`. Nothing else is added without asking first.
+- **Forward kinematics, Jacobian and inverse kinematics are our own code.** Learning the numerics is an explicit goal; these are not outsourced to a library.
+- **`roboticstoolbox-python` is a test-only oracle.** It is imported by tests to cross-check our FK/IK results and must not be used by the engine.
+- **Collision checking uses PyBullet.** If PyBullet fails to install on the target machine, stop and report the failure before falling back to `python-fcl` or `trimesh`. PyBullet is an optional extra, not a required dependency (Section 16.5).
+
+### 16.2 Robots and data
+
+- **One robot to start:** the UR10e.
+- **URDF source:** the Universal Robots ROS-Industrial / ROS 2 description packages, stored under `data/robots/ur10e/`.
+- **Provenance:** `data/robots/SOURCES.md` records, for every file, where it came from (repository, path, commit or version), its license, and the date it was fetched.
+- **No silent downloads.** Anything fetched is announced first: what, and from where.
+- **Later robots:** one Fanuc and one ABB or KUKA arm, from ROS-Industrial packages, added only after the UR10e pipeline is validated.
+
+### 16.3 Feasibility and quality thresholds
+
+All of these are scenario-file settings, not constants. Defaults:
+
+```yaml
+criteria:
+  feasibility:
+    required_waypoint_pass_rate: 1.0    # 100% of seam waypoints must pass
+  robustness:
+    min_feasible_fraction: 0.95         # at least 95% of Monte Carlo samples
+    tolerated_error_feasible_fraction: 0.95  # level the error radius is measured at
+  collision:
+    min_clearance_m: 0.010              # 10 mm
+  joint_limits:
+    min_margin_fraction: 0.05           # 5% of each joint's range
+```
+
+- **Feasible placement:** 100% of seam waypoints pass every check — reachable, within joint limits, collision-free, and joined by a continuous path. A single failing waypoint fails the placement.
+- **Robust placement:** at least 95% of Monte Carlo samples remain feasible.
+- **Tolerated error:** the largest base-offset radius at which feasibility stays at or above 95%.
+- **Minimum collision clearance:** 10 mm.
+- **Joint-limit margin:** 5% of each joint's range.
+- **Manipulability is reported, never used as a pass/fail gate.** It appears as a number (for example the minimum along the chosen path) in results and Pareto tables.
+
+### 16.4 Collision checking is deferred
+
+Decision taken December 2026.
+
+- **Status: not implemented.** No module checks collisions or clearance yet.
+- PyBullet has no wheel for this machine and needs a C++ toolchain. None is installed, and no build tools are added. `pybullet` is therefore an optional extra (`pip install -e .[collision]`), not a requirement. The engine, the CLI and the tests run without it.
+- Engine modules must not import PyBullet at module level. A collision stage, when it exists, imports it lazily and reports clearly when it is absent.
+- No collision library is swapped in. `python-fcl` and `trimesh` stay unapproved.
+- Every result must say that collision is not checked. "Feasible" currently means reachable and inside the joint-limit margin, nothing more.
+
+### 16.5 Web layer frozen
+
+Decision taken December 2026.
+
+- The local web viewer is frozen. No new UI features and no redesign until the engine catches up.
+- Known unverified item: page state reset between two runs, after a failed run, was reviewed but not tested. Status: implemented but unverified.
+
+### 16.6 Validation limitation
+
+Recorded December 2026.
+
+- The DH cross-check in `tests/test_ur10e.py` uses parameters from the same URDF data. It catches parser and transform errors, but it is not fully independent.
+- The independent oracle is `roboticstoolbox-python`, an optional `oracle` extra. It is not installed, so our forward and inverse kinematics are not yet cross-checked against a third-party implementation.
+
+### 16.7 Working rhythm
+
+- Sequential part-time work at roughly 8 to 10 hours per week, with no fixed deadline.
+- The week ranges in the Section 11 roadmap are indicative guides, not commitments.
+- The existing cut list still applies if time runs short: drop additional robots and the optimizer comparison first, never validation.
+

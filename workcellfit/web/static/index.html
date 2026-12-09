@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>WorkcellFit — UR10e base placement</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d4ed8'/%3E%3Cpath d='M9 21h14M16 9v12' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>WorkcellFit</h1>
+      <p class="sub">Where should the robot stand? Checks a welding seam against the UR10e reach and joint limits, for one base pose or a grid of them.</p>
+      <ul class="tags">
+        <li>UR10e · tool0</li>
+        <li>own FK / Jacobian / IK</li>
+        <li>runs locally, stdlib only</li>
+      </ul>
+    </div>
+    <span class="chip">research preview</span>
+  </header>
+
+  <main class="layout">
+    <form id="form" class="panel" autocomplete="off" onsubmit="return false">
+      <fieldset>
+        <legend>Seam <span class="unit">part frame, mm</span></legend>
+        <div class="row3">
+          <label>Start x<input id="sx" type="number" value="550" step="10"></label>
+          <label>y<input id="sy" type="number" value="-150" step="10"></label>
+          <label>z<input id="sz" type="number" value="750" step="10"></label>
+        </div>
+        <div class="row3">
+          <label>End x<input id="ex" type="number" value="550" step="10"></label>
+          <label>y<input id="ey" type="number" value="150" step="10"></label>
+          <label>z<input id="ez" type="number" value="750" step="10"></label>
+        </div>
+        <div class="row3">
+          <label>Torch axis x<input id="ax" type="number" value="0" step="0.1"></label>
+          <label>y<input id="ay" type="number" value="0" step="0.1"></label>
+          <label>z<input id="az" type="number" value="-1" step="0.1"></label>
+        </div>
+        <div class="row2">
+          <label>Waypoints<input id="wp" type="number" value="5" min="2" max="200" step="1"></label>
+          <label>Spin samples<input id="spin" type="number" value="8" min="1" max="72" step="1"></label>
+        </div>
+        <p class="hint">The torch may spin freely about its axis, so each waypoint tries this many wrist angles.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Base pose <span class="unit">mm, deg</span></legend>
+        <div class="row3">
+          <label>x<input id="bx" type="number" value="800" step="10"></label>
+          <label>y<input id="by" type="number" value="0" step="10"></label>
+          <label>z<input id="bz" type="number" value="0" step="10"></label>
+        </div>
+        <label class="wide">Yaw<input id="byaw" type="number" value="0" step="5"></label>
+      </fieldset>
+
+      <fieldset>
+        <legend>Criteria</legend>
+        <div class="row2">
+          <label>Joint-limit margin (%)<input id="margin" type="number" value="5" min="0" max="49" step="1"></label>
+          <label>IK restarts<input id="restarts" type="number" value="3" min="1" max="12" step="1"></label>
+        </div>
+        <p class="hint">Every waypoint must pass (100 % rule). The margin shrinks both joint limits by this fraction.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Grid search <span class="unit">base z above</span></legend>
+        <div class="row2">
+          <label>x from<input id="gx0" type="number" value="600" step="50"></label>
+          <label>to<input id="gx1" type="number" value="1000" step="50"></label>
+        </div>
+        <div class="row2">
+          <label>y from<input id="gy0" type="number" value="-200" step="50"></label>
+          <label>to<input id="gy1" type="number" value="200" step="50"></label>
+        </div>
+        <div class="row2">
+          <label>yaw from<input id="gyaw0" type="number" value="-30" step="5"></label>
+          <label>to<input id="gyaw1" type="number" value="30" step="5"></label>
+        </div>
+        <div class="row2">
+          <label>step (mm)<input id="gstep" type="number" value="200" min="10" step="10"></label>
+          <label>yaw step (°)<input id="gyawstep" type="number" value="30" min="5" step="5"></label>
+        </div>
+        <p class="hint">Up to 400 bases. Each one is a full seam check, so start coarse; the grid paints as results arrive.</p>
+      </fieldset>
+
+      <div class="actions">
+        <button id="check" type="button" class="primary">Check this base</button>
+        <button id="search" type="button">Search grid</button>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+    </form>
+
+    <section id="output" class="output">
+      <div class="card placeholder">
+        <h2>No check yet</h2>
+        <p>Set the seam and a base, then run <strong>Check this base</strong>.</p>
+        <h3>How a base is judged</h3>
+        <ul class="method">
+          <li><b>All or nothing.</b> A base passes only when every waypoint has an IK solution inside the shrunken joint limits.</li>
+          <li><b>Honest gaps.</b> Collisions, path continuity and the work-angle cone are not checked yet, and the page says so rather than guessing.</li>
+          <li><b>Reported, not gated.</b> Reach, joint margin and manipulability are shown; none of them can turn a fail into a pass.</li>
+        </ul>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
