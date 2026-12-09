@@ -1,0 +1,108 @@
+"""Scenario parsing: defaults, resampling and clear rejection of bad input."""
+
+import numpy as np
+import pytest
+import yaml
+
+from workcellfit.scenario import ScenarioError, load_scenario, parse_scenario
+
+
+def minimal():
+    return {
+        "name": "test_seam",
+        "seam": {"waypoints_m": [[0.5, 0.0, 0.5], [0.6, 0.0, 0.5]]},
+        "search": {
+            "x_m": [0.0, 0.1],
+            "y_m": [0.0, 0.0],
+            "z_m": [0.0, 0.0],
+            "yaw_deg": [0.0, 0.0],
+        },
+    }
+
+
+def test_defaults():
+    scenario = parse_scenario(minimal())
+    assert scenario.name == "test_seam"
+    assert scenario.robot == "ur10e"
+    assert scenario.seam.n_waypoints == 2
+    assert scenario.seam.spin_samples == 12
+    assert scenario.criteria.required_waypoint_pass_rate == 1.0
+    assert scenario.criteria.joint_limit_margin == 0.05
+    assert scenario.seed == 0
+    assert scenario.restarts == 3
+    assert scenario.grid.step_m == 0.05
+
+
+def test_unknown_key_is_rejected():
+    document = minimal()
+    document["collision"] = {"min_clearance_m": 0.01}
+    with pytest.raises(ScenarioError, match="collision"):
+        parse_scenario(document)
+
+
+def test_missing_search_axis_is_rejected():
+    document = minimal()
+    del document["search"]["yaw_deg"]
+    with pytest.raises(ScenarioError):
+        parse_scenario(document)
+
+
+def test_reversed_bounds_are_rejected():
+    document = minimal()
+    document["search"]["x_m"] = [0.2, 0.0]
+    with pytest.raises(ScenarioError, match="x_m"):
+        parse_scenario(document)
+
+
+def test_name_cannot_escape_a_directory():
+    document = minimal()
+    document["name"] = "../escape"
+    with pytest.raises(ScenarioError):
+        parse_scenario(document)
+
+
+def test_part_pose_moves_the_seam():
+    document = minimal()
+    document["part"] = {"pose": {"xyz": [0.0, 0.0, 0.2], "rpy_deg": [0.0, 0.0, 0.0]}}
+    scenario = parse_scenario(document)
+    assert scenario.part_pose[2, 3] == pytest.approx(0.2)
+    frames = scenario.seam.frames(scenario.part_pose)
+    assert frames[0, 0, 2, 3] == pytest.approx(0.7)
+
+
+def test_spacing_resamples_the_polyline():
+    document = minimal()
+    document["seam"]["waypoints_m"] = [[0.0, 0.0, 0.0], [0.10, 0.0, 0.0]]
+    document["seam"]["spacing_m"] = 0.025
+    scenario = parse_scenario(document)
+    assert scenario.seam.n_waypoints == 5
+    assert scenario.seam.positions[-1, 0] == pytest.approx(0.10)
+
+
+def test_spacing_needs_a_non_degenerate_seam():
+    document = minimal()
+    document["seam"]["waypoints_m"] = [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0]]
+    document["seam"]["spacing_m"] = 0.01
+    with pytest.raises(ScenarioError):
+        parse_scenario(document)
+
+
+def test_torch_axis_is_normalised():
+    document = minimal()
+    document["seam"]["torch_axis"] = [0.0, 0.0, -2.0]
+    scenario = parse_scenario(document)
+    assert np.allclose(scenario.seam.torch_axis[0], [0.0, 0.0, -1.0])
+
+
+def test_load_from_yaml_file(tmp_path):
+    path = tmp_path / "scenario.yaml"
+    path.write_text(yaml.safe_dump(minimal()), encoding="utf-8")
+    scenario = load_scenario(path)
+    assert scenario.seam.n_waypoints == 2
+
+
+def test_load_rejects_broken_yaml(tmp_path):
+    path = tmp_path / "scenario.yaml"
+    path.write_text("seam: [unclosed\n", encoding="utf-8")
+    with pytest.raises(ScenarioError, match="YAML"):
+        load_scenario(path)

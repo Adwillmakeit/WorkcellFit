@@ -1,0 +1,228 @@
+"""YAML scenario file: one file describes one search (plan 5.4).
+
+The file holds only what the engine can act on today: a seam in the part
+frame, a base grid, and the feasibility settings. Unknown keys are an error,
+not silently ignored, so a typo cannot change a result without a warning.
+Units are metres and degrees, as in the plan.
+
+What a scenario cannot say yet: collision geometry, fixtures, uncertainty and
+the work-angle cone. Those stages are not implemented (PROJECT.md 16.4), so
+the loader rejects their keys instead of pretending to use them.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import yaml
+
+from workcellfit.placement import BaseGrid, PlacementCriteria
+from workcellfit.tasks import Seam
+from workcellfit.transform import transform
+
+TOP_LEVEL = ("name", "robot", "tool", "part", "seam", "search", "criteria", "run")
+NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+
+
+class ScenarioError(ValueError):
+    """The scenario file is missing a key, has an unknown key, or bad values."""
+
+
+def _mapping(
+    value: Any,
+    where: str,
+    *,
+    required: tuple[str, ...] = (),
+    optional: tuple[str, ...] = (),
+) -> dict:
+    if value is None:
+        value = {}
+    if not isinstance(value, dict):
+        raise ScenarioError(f"{where} must be a mapping")
+    unknown = sorted(set(value) - set(required) - set(optional))
+    if unknown:
+        raise ScenarioError(f"{where}: unknown key(s) {', '.join(unknown)}")
+    missing = [key for key in required if key not in value]
+    if missing:
+        raise ScenarioError(f"{where}: missing key(s) {', '.join(missing)}")
+    return value
+
+
+def _number(value: Any, where: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ScenarioError(f"{where} must be a number")
+    number = float(value)
+    if not math.isfinite(number):
+        raise ScenarioError(f"{where} must be finite")
+    return number
+
+
+def _integer(value: Any, where: str, low: int, high: int) -> int:
+    number = _number(value, where)
+    if number != int(number):
+        raise ScenarioError(f"{where} must be a whole number")
+    number = int(number)
+    if not low <= number <= high:
+        raise ScenarioError(f"{where} must be between {low} and {high}")
+    return number
+
+
+def _vector(value: Any, where: str, size: int = 3) -> np.ndarray:
+    if not isinstance(value, (list, tuple)) or len(value) != size:
+        raise ScenarioError(f"{where} must be a list of {size} numbers")
+    return np.array([_number(item, f"{where}[{index}]") for index, item in enumerate(value)])
+
+
+def _pair(value: Any, where: str) -> tuple[float, float]:
+    low, high = _vector(value, where, 2)
+    if low > high:
+        raise ScenarioError(f"{where} lower bound exceeds upper bound")
+    return (float(low), float(high))
+
+
+def _resample(points: np.ndarray, spacing: float) -> np.ndarray:
+    """Points along the polyline, about ``spacing`` metres apart."""
+    if spacing <= 0.0:
+        raise ScenarioError("seam.spacing_m must be positive")
+    lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
+    cumulative = np.concatenate(([0.0], np.cumsum(lengths)))
+    total = float(cumulative[-1])
+    if total <= 0.0:
+        raise ScenarioError("seam.waypoints_m must not all be the same point")
+    count = max(2, int(math.ceil(total / spacing)) + 1)
+    distances = np.linspace(0.0, total, count)
+    return np.column_stack(
+        [np.interp(distances, cumulative, points[:, axis]) for axis in range(3)]
+    )
+
+
+@dataclass(frozen=True)
+class Scenario:
+    """One search, ready to run."""
+
+    name: str
+    robot: str
+    seam: Seam
+    grid: BaseGrid
+    criteria: PlacementCriteria
+    part_pose: np.ndarray
+    tcp_offset: np.ndarray
+    seed: int = 0
+    restarts: int = 3
+
+
+def parse_scenario(document: Any) -> Scenario:
+    """Build a :class:`Scenario` from a loaded YAML mapping."""
+    if not isinstance(document, dict):
+        raise ScenarioError("scenario must be a mapping at the top level")
+    return _build(document)
+
+
+def _build(scenario: dict) -> Scenario:
+    unknown = sorted(set(scenario) - set(TOP_LEVEL))
+    if unknown:
+        raise ScenarioError(f"scenario: unknown key(s) {', '.join(unknown)}")
+
+    name = scenario.get("name", "scenario")
+    if not isinstance(name, str) or not name:
+        raise ScenarioError("name must be a non-empty string")
+    if set(name) - NAME_CHARS:
+        raise ScenarioError("name may only use letters, digits, '.', '_' and '-'")
+
+    robot = scenario.get("robot", "ur10e")
+    if not isinstance(robot, str) or not robot:
+        raise ScenarioError("robot must be a non-empty string")
+
+    tool = _mapping(scenario.get("tool"), "tool", optional=("tcp_offset_m",))
+    # A translation only; the engine wants a 4x4 tool transform.
+    tcp_offset = transform(
+        _vector(tool.get("tcp_offset_m", [0.0, 0.0, 0.0]), "tool.tcp_offset_m")
+    )
+
+    part = _mapping(scenario.get("part"), "part", optional=("pose",))
+    pose = _mapping(part.get("pose"), "part.pose", optional=("xyz", "rpy_deg"))
+    part_pose = transform(
+        _vector(pose.get("xyz", [0.0, 0.0, 0.0]), "part.pose.xyz"),
+        np.radians(_vector(pose.get("rpy_deg", [0.0, 0.0, 0.0]), "part.pose.rpy_deg")),
+    )
+
+    seam = _mapping(
+        scenario.get("seam"),
+        "seam",
+        required=("waypoints_m",),
+        optional=("torch_axis", "spin_samples", "spacing_m"),
+    )
+    raw = seam["waypoints_m"]
+    if not isinstance(raw, (list, tuple)) or len(raw) < 2:
+        raise ScenarioError("seam.waypoints_m must list at least two points")
+    points = np.array([_vector(item, f"seam.waypoints_m[{index}]") for index, item in enumerate(raw)])
+    if "spacing_m" in seam:
+        points = _resample(points, _number(seam["spacing_m"], "seam.spacing_m"))
+    torch_axis = _vector(seam.get("torch_axis", [0.0, 0.0, -1.0]), "seam.torch_axis")
+    spin_samples = _integer(seam.get("spin_samples", 12), "seam.spin_samples", 1, 72)
+
+    search = _mapping(
+        scenario.get("search"),
+        "search",
+        required=("x_m", "y_m", "z_m", "yaw_deg"),
+        optional=("step_m", "step_yaw_deg"),
+    )
+    grid = BaseGrid(
+        x_m=_pair(search["x_m"], "search.x_m"),
+        y_m=_pair(search["y_m"], "search.y_m"),
+        z_m=_pair(search["z_m"], "search.z_m"),
+        yaw_deg=_pair(search["yaw_deg"], "search.yaw_deg"),
+        step_m=_number(search.get("step_m", 0.05), "search.step_m"),
+        step_yaw_deg=_number(search.get("step_yaw_deg", 15.0), "search.step_yaw_deg"),
+    )
+
+    criteria_spec = _mapping(
+        scenario.get("criteria"),
+        "criteria",
+        optional=("required_waypoint_pass_rate", "joint_limit_margin"),
+    )
+    criteria = PlacementCriteria(
+        required_waypoint_pass_rate=_number(
+            criteria_spec.get("required_waypoint_pass_rate", 1.0),
+            "criteria.required_waypoint_pass_rate",
+        ),
+        joint_limit_margin=_number(
+            criteria_spec.get("joint_limit_margin", 0.05), "criteria.joint_limit_margin"
+        ),
+    )
+
+    run = _mapping(scenario.get("run"), "run", optional=("seed", "restarts"))
+    seed = _integer(run.get("seed", 0), "run.seed", 0, 2**32 - 1)
+    restarts = _integer(run.get("restarts", 3), "run.restarts", 1, 12)
+
+    return Scenario(
+        name=name,
+        robot=robot,
+        seam=Seam(positions=points, torch_axis=torch_axis, spin_samples=spin_samples),
+        grid=grid,
+        criteria=criteria,
+        part_pose=part_pose,
+        tcp_offset=tcp_offset,
+        seed=seed,
+        restarts=restarts,
+    )
+
+
+def load_scenario(path: str | Path) -> Scenario:
+    """Read a YAML scenario file."""
+    path = Path(path)
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except OSError as exc:
+        raise ScenarioError(f"cannot read {path}: {exc}") from None
+    except yaml.YAMLError as exc:
+        raise ScenarioError(f"{path} is not valid YAML: {exc}") from None
+    if document is None:
+        raise ScenarioError(f"{path} is empty")
+    if not isinstance(document, dict):
+        raise ScenarioError(f"{path} must contain a mapping at the top level")
+    return _build(document)
