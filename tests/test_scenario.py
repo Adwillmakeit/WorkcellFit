@@ -63,6 +63,14 @@ def test_path_block_is_optional():
     assert settings.seeds_per_layer == 1
 
 
+def test_path_mode_requires_every_waypoint():
+    document = minimal()
+    document["path"] = {}
+    document["criteria"] = {"required_waypoint_pass_rate": 0.9}
+    with pytest.raises(ScenarioError, match="required_waypoint_pass_rate"):
+        parse_scenario(document)
+
+
 def test_path_block_rejects_a_bad_jump():
     document = minimal()
     document["path"] = {"max_joint_jump_deg": 0.0}

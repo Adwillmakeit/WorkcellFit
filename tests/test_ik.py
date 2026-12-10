@@ -5,6 +5,8 @@ import pytest
 
 from workcellfit.kinematics.fk import forward_kinematics
 from workcellfit.kinematics.ik import inverse_kinematics
+from workcellfit.robots.model import Joint, RobotModel
+from workcellfit.transform import transform
 
 
 def _poses(model, rng, count):
@@ -57,6 +59,22 @@ def test_single_joint_model_reaches_along_its_circle(planar2):
     np.testing.assert_allclose(
         forward_kinematics(planar2, result.q).position, target[:3, 3], atol=1e-6
     )
+
+
+def test_continuous_joint_restarts_do_not_raise():
+    spinner = RobotModel(
+        name="spinner",
+        joints=(Joint("j1", "continuous", transform(), (0.0, 0.0, 1.0)),),
+        tcp=transform(xyz=(1.0, 0.0, 0.0)),
+    )
+    # An unreachable target runs every restart, including the random ones,
+    # which used to sample an infinite interval and raise OverflowError.
+    target = transform(xyz=(10.0, 0.0, 0.0))
+    result = inverse_kinematics(
+        spinner, target, rng=np.random.default_rng(0), restarts=3, max_iterations=20
+    )
+    assert not result.success
+    assert np.all(np.isfinite(result.q))
 
 
 def test_bad_target_shape_is_rejected(six_dof_arm):

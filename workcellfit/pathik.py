@@ -11,10 +11,15 @@ between two waypoints. This module solves that:
    within ``max_joint_jump``. The edge cost is the joint-space distance.
 3. Find the cheapest chain through the layers by dynamic programming.
 
+A path is continuous only when every waypoint connects to the waypoint before
+it, so path mode always needs a 100% pass rate. ``solve_path`` rejects a lower
+``required_waypoint_pass_rate`` instead of reporting a partial path as
+feasible.
+
 If a layer has no solution, the failure reason is ``unreachable`` or
 ``joint_limit``, as in the per-point check. If a layer has solutions but no
-edge crosses from the previous layer, the reason is ``discontinuous``: the arm
-can reach both waypoints, but not in one continuous motion.
+legal edge crosses from the previous layer, the reason is ``discontinuous``:
+the arm can reach both waypoints, but not in one continuous motion.
 
 Collision is still not part of this check (PROJECT.md 16.4).
 """
@@ -52,6 +57,10 @@ class PathResult:
     ``q_path`` is the chosen configuration at every waypoint, or ``None``
     when the check did not reach the last waypoint. ``max_joint_step`` is the
     largest single joint change along the chosen path, in radians.
+
+    ``pass_rate`` is the fraction of waypoints reached before the check
+    stopped, so on a failure it is a lower bound: the remaining waypoints were
+    never tried.
     """
 
     base_pose: np.ndarray
@@ -73,14 +82,36 @@ class PathResult:
         )
 
 
-def _same_configuration(a: np.ndarray, b: np.ndarray, tolerance: float = 1e-6) -> bool:
+def _continuous_mask(model: RobotModel) -> np.ndarray:
+    """True for each joint that may wrap freely, in ``q`` order.
+
+    Only joints declared ``continuous`` wrap. An infinite limit alone is not
+    enough: a prismatic joint with infinite limits must not be wrapped by
+    2*pi metres, and an ordinary revolute joint at its own limit must not be
+    wrapped at all.
+    """
+    return np.array(
+        [joint.kind == "continuous" for joint in model.movable_joints], dtype=bool
+    )
+
+
+def _joint_deltas(later, earlier, wrap: np.ndarray) -> np.ndarray:
+    """Joint change from ``earlier`` to ``later``, wrapped where ``wrap``."""
+    delta = np.asarray(later, dtype=float) - np.asarray(earlier, dtype=float)
+    if np.any(wrap):
+        delta = np.where(wrap, (delta + np.pi) % (2.0 * np.pi) - np.pi, delta)
+    return delta
+
+
+def _same_configuration(
+    a: np.ndarray, b: np.ndarray, wrap: np.ndarray, tolerance: float = 1e-6
+) -> bool:
     """True when two joint vectors describe the same pose up to full turns."""
-    delta = (a - b + np.pi) % (2.0 * np.pi) - np.pi
-    return bool(np.max(np.abs(delta)) <= tolerance)
+    return bool(np.max(np.abs(_joint_deltas(a, b, wrap))) <= tolerance)
 
 
-def _add_unique(store: list[np.ndarray], q: np.ndarray) -> None:
-    if not any(_same_configuration(q, existing) for existing in store):
+def _add_unique(store: list[np.ndarray], q: np.ndarray, wrap: np.ndarray) -> None:
+    if not any(_same_configuration(q, existing, wrap) for existing in store):
         store.append(q)
 
 
@@ -93,8 +124,14 @@ def _layer(
     tcp_offset: np.ndarray | None,
     restarts: int,
     rng: np.random.Generator,
+    wrap: np.ndarray,
 ) -> tuple[list[np.ndarray], bool]:
-    """All distinct valid solutions at one waypoint, and whether any missed the margin."""
+    """Distinct valid solutions found at one waypoint, and whether some missed the margin.
+
+    This is not every solution of the waypoint: each call makes at most one IK
+    result per seed per spin sample, so the layer holds at most
+    ``spin_samples * (len(seeds) + 1)`` configurations.
+    """
     found: list[np.ndarray] = []
     limited = False
     for frame in frames:
@@ -111,24 +148,60 @@ def _layer(
             if not result.success:
                 continue
             if model.within_limits(result.q, criteria.joint_limit_margin):
-                _add_unique(found, result.q)
+                _add_unique(found, result.q, wrap)
             else:
                 limited = True
     return found, limited
 
 
+def _advance(
+    previous: np.ndarray,
+    previous_costs: np.ndarray,
+    current: np.ndarray,
+    *,
+    wrap: np.ndarray,
+    max_joint_jump: float,
+) -> tuple[np.ndarray, np.ndarray] | None:
+    """One dynamic-programming step from one layer to the next.
+
+    Returns ``(costs, parents)`` for the nodes of ``current``, or ``None``
+    when no legal edge reaches any of them. A node that only an unreachable
+    (infinite-cost) node can reach keeps cost ``inf`` and parent ``-1``, so a
+    later backtrack cannot pass through it.
+    """
+    previous = np.asarray(previous, dtype=float)
+    current = np.asarray(current, dtype=float)
+    deltas = _joint_deltas(current[None, :, :], previous[:, None, :], wrap)
+    steps = np.abs(deltas).max(axis=2)
+    distances = np.linalg.norm(deltas, axis=2)
+    total = np.where(steps <= max_joint_jump, previous_costs[:, None] + distances, np.inf)
+    parent = np.argmin(total, axis=0)
+    costs = total[parent, np.arange(len(current))]
+    live = np.isfinite(costs)
+    if not live.any():
+        return None
+    return costs, np.where(live, parent, -1)
+
+
 def _reached_metrics(
-    model: RobotModel, q_path: list[np.ndarray]
+    model: RobotModel, q_path: list[np.ndarray], tcp_offset: np.ndarray | None
 ) -> tuple[float | None, float, float, float]:
+    """Metrics of a whole chain, all computed at the tool, not the flange.
+
+    The reach normaliser is :func:`max_reach`, which uses the model's own tool,
+    because a per-query offset has no cached maximum.
+    """
     reach = max_reach(model)
-    radii = [float(np.linalg.norm(forward_kinematics(model, q).position)) for q in q_path]
+    states = [forward_kinematics(model, q, tcp_offset) for q in q_path]
+    radii = [float(np.linalg.norm(state.position)) for state in states]
     reach_margin = min(radius / reach for radius in radii) if reach > 0.0 else None
     limit_margin = min(joint_margin(model, q) for q in q_path)
     manipulability = min(
-        yoshikawa(jacobian_from_state(model, forward_kinematics(model, q))) for q in q_path
+        yoshikawa(jacobian_from_state(model, state)) for state in states
     )
+    wrap = _continuous_mask(model)
     steps = [
-        float(np.max(np.abs(np.asarray(later) - np.asarray(earlier))))
+        float(np.max(np.abs(_joint_deltas(later, earlier, wrap))))
         for earlier, later in zip(q_path, q_path[1:])
     ]
     return reach_margin, limit_margin, manipulability, max(steps, default=0.0)
@@ -150,7 +223,8 @@ def solve_path(
 
     ``targets`` is ``(waypoints, spin_samples, 4, 4)`` in world coordinates.
     ``max_joint_jump`` is the largest allowed change of any single joint
-    between two neighbouring waypoints, in radians.
+    between two neighbouring waypoints, in radians. ``criteria`` must ask for
+    every waypoint: a path needs all of them.
     """
     targets = np.asarray(targets, dtype=float)
     if targets.ndim != 4 or targets.shape[2:] != (4, 4) or targets.shape[0] == 0:
@@ -162,9 +236,15 @@ def solve_path(
         raise ValueError("max_joint_jump must be positive")
     if int(seeds_per_layer) < 0:
         raise ValueError("seeds_per_layer must not be negative")
+    if criteria.required_waypoint_pass_rate < 1.0 - 1e-12:
+        raise ValueError(
+            "path mode needs criteria.required_waypoint_pass_rate = 1.0: "
+            "a continuous path must connect every waypoint"
+        )
 
     rng = np.random.default_rng(0) if rng is None else rng
     into_base = invert(base_pose)
+    wrap = _continuous_mask(model)
 
     layers: list[list[np.ndarray]] = []
     costs: list[np.ndarray] = []
@@ -173,8 +253,12 @@ def solve_path(
     for index, frames in enumerate(targets):
         seeds: list[np.ndarray] = []
         if costs:
-            order = np.argsort(costs[-1])[: max(0, int(seeds_per_layer))]
-            seeds = [layers[-1][position] for position in order]
+            previous_costs = costs[-1]
+            live = np.flatnonzero(np.isfinite(previous_costs))
+            ordered = live[np.argsort(previous_costs[live])]
+            seeds = [
+                layers[-1][int(position)] for position in ordered[: max(0, int(seeds_per_layer))]
+            ]
         solutions, limited = _layer(
             model,
             into_base @ frames,
@@ -183,13 +267,13 @@ def solve_path(
             tcp_offset=tcp_offset,
             restarts=restarts,
             rng=rng,
+            wrap=wrap,
         )
         if not solutions:
-            reason = JOINT_LIMIT if limited else UNREACHABLE
             return PathResult(
                 base_pose=base_pose,
                 pass_rate=index / len(targets),
-                failures=(WaypointFailure(index, reason),),
+                failures=(WaypointFailure(index, JOINT_LIMIT if limited else UNREACHABLE),),
                 q_path=None,
                 max_joint_step=None,
                 reach_margin=None,
@@ -204,12 +288,14 @@ def solve_path(
             parents.append(np.full(len(solutions), -1, dtype=int))
             continue
 
-        previous = np.array(layers[-2])
-        current = np.array(solutions)
-        steps = np.abs(current[None, :, :] - previous[:, None, :]).max(axis=2)
-        distances = np.linalg.norm(current[None, :, :] - previous[:, None, :], axis=2)
-        allowed = steps <= max_joint_jump
-        if not allowed.any():
+        step = _advance(
+            np.array(layers[-2]),
+            costs[-1],
+            np.array(solutions),
+            wrap=wrap,
+            max_joint_jump=max_joint_jump,
+        )
+        if step is None:
             return PathResult(
                 base_pose=base_pose,
                 pass_rate=index / len(targets),
@@ -221,19 +307,25 @@ def solve_path(
                 min_manipulability=None,
                 required_pass_rate=criteria.required_waypoint_pass_rate,
             )
-        total = np.where(allowed, costs[-1][:, None] + distances, np.inf)
-        parent = np.argmin(total, axis=0)
-        costs.append(total[parent, np.arange(len(solutions))])
+        layer_costs, parent = step
+        costs.append(layer_costs)
         parents.append(parent)
 
-    position = int(np.argmin(costs[-1]))
+    final = costs[-1]
+    live = np.flatnonzero(np.isfinite(final))
+    # Every step keeps at least one finite node, so this cannot be empty.
+    assert live.size > 0
+    position = int(live[np.argmin(final[live])])
+
     q_path: list[np.ndarray] = [layers[-1][position]]
     for index in range(len(layers) - 1, 0, -1):
         position = int(parents[index][position])
         q_path.append(layers[index - 1][position])
     q_path.reverse()
 
-    reach_margin, limit_margin, manipulability, max_step = _reached_metrics(model, q_path)
+    reach_margin, limit_margin, manipulability, max_step = _reached_metrics(
+        model, q_path, tcp_offset
+    )
     return PathResult(
         base_pose=base_pose,
         pass_rate=1.0,

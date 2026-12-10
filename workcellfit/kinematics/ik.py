@@ -83,10 +83,19 @@ def inverse_kinematics(
         if attempt == 0 and seed is not None:
             q = np.clip(np.asarray(seed, dtype=float).reshape(-1), lower, upper)
         elif attempt == 0:
-            q = np.where(endless, 0.0, (lower + upper) / 2.0)
+            q = np.zeros(model.dof)
+            bounded = ~endless
+            q[bounded] = (lower[bounded] + upper[bounded]) / 2.0
         else:
-            random = rng.uniform(lower, upper)
-            q = np.where(endless, rng.normal(0.0, 0.5, size=model.dof), random)
+            # An unbounded joint cannot be sampled uniformly: numpy raises
+            # "Range exceeds valid bounds" for an infinite interval.
+            random = np.empty(model.dof)
+            bounded = ~endless
+            if bounded.any():
+                random[bounded] = rng.uniform(lower[bounded], upper[bounded])
+            if endless.any():
+                random[endless] = rng.normal(0.0, 0.5, size=int(endless.sum()))
+            q = random
 
         iterations = 0
         for iterations in range(1, max_iterations + 1):

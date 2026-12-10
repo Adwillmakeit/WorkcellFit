@@ -102,7 +102,12 @@ def _resample(points: np.ndarray, spacing: float) -> np.ndarray:
 
 @dataclass(frozen=True)
 class PathSettings:
-    """Settings for the path-continuous check (plan 6.3)."""
+    """Settings for the path-continuous check (plan 6.3).
+
+    The path check always needs every waypoint, so it pairs only with
+    ``criteria.required_waypoint_pass_rate: 1.0``; the loader rejects any
+    other value in path mode.
+    """
 
     max_joint_jump_deg: float = 40.0
     seeds_per_layer: int = 2
@@ -213,6 +218,12 @@ def _build(scenario: dict) -> Scenario:
     path = None
     if "path" in scenario:
         path = _path_settings(scenario["path"])
+        # A path through every waypoint cannot accept a partial pass rate.
+        if criteria.required_waypoint_pass_rate < 1.0 - 1e-12:
+            raise ScenarioError(
+                "criteria.required_waypoint_pass_rate must be 1.0 when a path "
+                "block is present: a continuous path must connect every waypoint"
+            )
 
     run = _mapping(scenario.get("run"), "run", optional=("seed", "restarts"))
     seed = _integer(run.get("seed", 0), "run.seed", 0, 2**32 - 1)

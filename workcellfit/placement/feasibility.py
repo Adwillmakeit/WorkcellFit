@@ -63,10 +63,11 @@ class PlacementResult:
 
     ``solutions`` holds one configuration per waypoint, or ``None`` where the
     waypoint failed or was not evaluated (with ``stop_at_first_failure``).
-    The three metrics describe the whole seam, so they are left as ``None``
-    whenever the check stopped early or any waypoint failed. For the same
-    reason ``pass_rate`` is a lower bound when the scan stopped at the first
-    failure: the remaining waypoints were never tried.
+    The three metrics describe the whole seam at the tool (so they include
+    ``tcp_offset``), and are left as ``None`` whenever the check stopped early
+    or any waypoint failed. For the same reason ``pass_rate`` is a lower bound
+    when the scan stopped at the first failure: the remaining waypoints were
+    never tried.
     """
 
     base_pose: np.ndarray
@@ -183,17 +184,16 @@ def evaluate_targets(
     reach = max_reach(model)
     complete = not failures
     if complete:
-        radii = [
-            float(np.linalg.norm(forward_kinematics(model, q).position))
-            for q in solutions
-            if q is not None
+        # Metrics belong to the tool, so they use the query's TCP offset.
+        # max_reach stays on the model's own tool (see its docstring).
+        states = [
+            forward_kinematics(model, q, tcp_offset) for q in solutions if q is not None
         ]
+        radii = [float(np.linalg.norm(state.position)) for state in states]
         reach_margin = min(radius / reach for radius in radii) if reach > 0.0 else None
         limit_margin = min(joint_margin(model, q) for q in solutions if q is not None)
         manipulability = min(
-            yoshikawa(jacobian_from_state(model, forward_kinematics(model, q)))
-            for q in solutions
-            if q is not None
+            yoshikawa(jacobian_from_state(model, state)) for state in states
         )
     else:
         reach_margin = limit_margin = manipulability = None

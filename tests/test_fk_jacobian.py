@@ -38,6 +38,32 @@ def test_tool_offset_moves_the_tcp(planar2):
     np.testing.assert_allclose(state.position, [1.0, 0.0, 0.25], atol=1e-12)
 
 
+def test_planar_jacobian_follows_the_tcp_offset(planar2):
+    # Joint 2 sits one metre out, and the offset adds half a metre past it.
+    offset = transform(xyz=(0.5, 0.0, 0.0))
+    jacobian = geometric_jacobian(planar2, [0.0, 0.0], tcp_offset=offset)
+    np.testing.assert_allclose(jacobian[:3, 0], [0.0, 1.5, 0.0], atol=1e-12)
+    np.testing.assert_allclose(jacobian[:3, 1], [0.0, 0.5, 0.0], atol=1e-12)
+
+
+def test_jacobian_with_a_tcp_offset_matches_finite_differences(six_dof_arm):
+    offset = transform(xyz=(0.05, -0.02, 0.12))
+    q = np.array([0.3, -0.6, 0.9, 0.2, -0.7, 0.45])
+    jacobian = geometric_jacobian(six_dof_arm, q, tcp_offset=offset)
+    step = 1e-6
+    for column in range(6):
+        delta = np.zeros(6)
+        delta[column] = step
+        plus = forward_kinematics(six_dof_arm, q + delta, tcp_offset=offset)
+        minus = forward_kinematics(six_dof_arm, q - delta, tcp_offset=offset)
+        linear = (plus.position - minus.position) / (2 * step)
+        angular = rotation_vector(plus.rotation @ minus.rotation.T) / (2 * step)
+        np.testing.assert_allclose(jacobian[:3, column], linear, atol=1e-6)
+        np.testing.assert_allclose(jacobian[3:, column], angular, atol=1e-6)
+    # The offset must change the linear block, not only the reported position.
+    assert not np.allclose(jacobian[:3], geometric_jacobian(six_dof_arm, q)[:3])
+
+
 def test_kinematic_state_shape_and_frames(six_dof_arm):
     state = forward_kinematics(six_dof_arm, np.zeros(6))
     assert state.joint_origins.shape == (6, 3)

@@ -104,7 +104,10 @@ def main(argv: list[str] | None = None) -> int:
     if scenario.path is None:
         print("Collision and path continuity are not checked.")
     else:
-        print("Collision is not checked. Path continuity is checked.")
+        print(
+            "Collision is not checked. Path continuity is checked, and every "
+            "waypoint must connect."
+        )
 
     if args.out:
         json_path, csv_path = write_results(args.out, scenario, results)
