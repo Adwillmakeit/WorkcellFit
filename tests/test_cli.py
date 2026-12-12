@@ -31,6 +31,36 @@ def write_scenario(tmp_path):
     return path
 
 
+def robust_scenario():
+    document = {
+        **SCENARIO,
+        "name": "tiny_robust",
+        "path": {"max_joint_jump_deg": 40.0, "seeds_per_layer": 1},
+        "robustness": {
+            "trials": 2,
+            "required_success_rate": 0.9,
+            "max_placements": 1,
+            "base": {"xyz_m": [[-0.01, 0.01], [0.0, 0.0], [0.0, 0.0]]},
+        },
+    }
+    return document
+
+
+def write_robust_scenario(tmp_path):
+    path = tmp_path / "tiny_robust.yaml"
+    path.write_text(yaml.safe_dump(robust_scenario()), encoding="utf-8")
+    return path
+
+
+def strip_runtime(node):
+    """Drop the measured runtime, the only value that changes on a rerun."""
+    if isinstance(node, dict):
+        return {key: strip_runtime(value) for key, value in node.items() if key != "runtime_s"}
+    if isinstance(node, list):
+        return [strip_runtime(value) for value in node]
+    return node
+
+
 def test_cli_exports_json_and_csv(tmp_path, capsys):
     path = write_scenario(tmp_path)
     out = tmp_path / "out"
@@ -66,6 +96,49 @@ def test_cli_is_reproducible(tmp_path):
 
     for name in ("tiny.json", "tiny.csv"):
         assert (first / name).read_bytes() == (second / name).read_bytes()
+
+
+def test_cli_exports_the_robustness_report(tmp_path, capsys):
+    path = write_robust_scenario(tmp_path)
+    out = tmp_path / "out"
+
+    assert main([str(path), "--out", str(out), "--seed", "5"]) == 0
+    printed = capsys.readouterr().out
+    assert "preliminary kinematic robustness only" in printed
+    assert "Threshold: 90%" in printed
+    assert "Seed: 5" in printed
+    assert "Collision is not checked." in printed
+
+    document = json.loads((out / "tiny_robust.json").read_text(encoding="utf-8"))
+    robustness = document["robustness"]
+    assert robustness["label"] == "preliminary kinematic robustness only"
+    assert robustness["seed"] == 5  # follows the --seed override
+    assert robustness["trials"] == 2
+    assert robustness["required_success_rate"] == 0.9
+    assert robustness["base_ranges"]["xyz_m"][0] == [-0.01, 0.01]
+    assert robustness["tested_placements"] == 1
+    assert robustness["runtime_s"] >= 0.0
+    assert "not a confidence level" in robustness["statistical_note"]
+    placement = robustness["placements"][0]
+    assert placement["successes"] + placement["failures"] == 2
+    assert placement["success_rate"] == placement["successes"] / 2
+    assert placement["verdict"] in ("pass", "fail")
+    assert "preliminary_robustness" in document["checked"]
+    assert "statistical_confidence" in document["not_checked"]
+
+    with (out / "tiny_robust_robustness.csv").open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len(rows) == 1
+    assert rows[0]["required_success_rate"] == "0.9"
+    assert rows[0]["trials"] == "2"
+    assert rows[0]["seed"] == "5"
+    assert rows[0]["verdict"] == placement["verdict"]
+
+    second = tmp_path / "second"
+    assert main([str(path), "--out", str(second), "--seed", "5"]) == 0
+    first_document = strip_runtime(json.loads((out / "tiny_robust.json").read_text(encoding="utf-8")))
+    second_document = strip_runtime(json.loads((second / "tiny_robust.json").read_text(encoding="utf-8")))
+    assert first_document == second_document
 
 
 def test_cli_rejects_a_bad_scenario(tmp_path, capsys):

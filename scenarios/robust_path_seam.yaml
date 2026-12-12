@@ -1,0 +1,39 @@
+# Preliminary robustness: move the poses and re-check the path.
+# The ranges below are examples, not manufacturing tolerances.
+# Run: python -m workcellfit scenarios/robust_path_seam.yaml --out results
+name: robust_path_seam
+robot: ur10e
+
+seam:
+  waypoints_m:
+    - [0.50, 0.00, 0.50]
+    - [0.60, 0.00, 0.50]
+    - [0.70, 0.00, 0.50]
+  torch_axis: [0.0, 0.0, -1.0]
+  spin_samples: 6
+
+search:
+  x_m: [0.0, 0.0]
+  y_m: [0.0, 0.0]
+  z_m: [0.0, 0.0]
+  yaw_deg: [0.0, 0.0]
+
+path:
+  max_joint_jump_deg: 40.0
+  seeds_per_layer: 2
+
+# Offsets are uniform and independent per axis. The threshold is an
+# acceptance rule, not a statistical guarantee.
+robustness:
+  trials: 5
+  required_success_rate: 0.95
+  max_placements: 1
+  base:
+    xyz_m: [[-0.02, 0.02], [-0.02, 0.02], [0.0, 0.0]]
+    rpy_deg: [[0.0, 0.0], [0.0, 0.0], [-1.0, 1.0]]
+  part:
+    xyz_m: [[-0.02, 0.02], [-0.02, 0.02], [0.0, 0.0]]
+
+run:
+  seed: 0
+  restarts: 2

@@ -125,6 +125,63 @@ def test_load_from_yaml_file(tmp_path):
     assert scenario.seam.n_waypoints == 2
 
 
+def test_robustness_block_needs_a_path_block():
+    document = minimal()
+    document["robustness"] = {"trials": 5}
+    with pytest.raises(ScenarioError, match="path block"):
+        parse_scenario(document)
+
+
+def test_robustness_ranges_and_seed_are_parsed():
+    document = minimal()
+    document["path"] = {}
+    document["run"] = {"seed": 7}
+    document["robustness"] = {
+        "trials": 20,
+        "base": {"xyz_m": [[-0.01, 0.01], [0.0, 0.0], [0.0, 0.0]]},
+    }
+    settings = parse_scenario(document).robustness
+    assert settings.trials == 20
+    assert settings.seed == 7  # follows run.seed when not set
+    assert settings.base.xyz_m[0] == (-0.01, 0.01)
+    assert settings.base.xyz_m[1] == (0.0, 0.0)
+    assert settings.part.is_zero
+
+
+def test_robustness_threshold_and_placement_cap_are_parsed():
+    document = minimal()
+    document["path"] = {}
+    document["robustness"] = {"trials": 10, "required_success_rate": 0.8, "max_placements": 3}
+    settings = parse_scenario(document).robustness
+    assert settings.trials == 10
+    assert settings.required_success_rate == pytest.approx(0.8)
+    assert settings.max_placements == 3
+
+
+def test_robustness_rejects_a_threshold_above_one():
+    document = minimal()
+    document["path"] = {}
+    document["robustness"] = {"required_success_rate": 1.5}
+    with pytest.raises(ScenarioError, match="required_success_rate"):
+        parse_scenario(document)
+
+
+def test_robustness_rejects_a_bad_placement_cap():
+    document = minimal()
+    document["path"] = {}
+    document["robustness"] = {"max_placements": 0}
+    with pytest.raises(ScenarioError, match="max_placements"):
+        parse_scenario(document)
+
+
+def test_robustness_rejects_a_reversed_range():
+    document = minimal()
+    document["path"] = {}
+    document["robustness"] = {"base": {"xyz_m": [[0.02, -0.02], [0.0, 0.0], [0.0, 0.0]]}}
+    with pytest.raises(ScenarioError, match="lower bound"):
+        parse_scenario(document)
+
+
 def test_load_rejects_broken_yaml(tmp_path):
     path = tmp_path / "scenario.yaml"
     path.write_text("seam: [unclosed\n", encoding="utf-8")

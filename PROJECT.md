@@ -489,3 +489,19 @@ Recorded December 2026.
 - These numbers belong to this robot, seam and machine. They show that the resolution matters; they are not a general rule.
 - Report a coarse result as "no path at this spin resolution". Never report it as "no feasible placement" or "no physical path".
 
+### 16.10 Preliminary robustness
+
+Implemented December 2026, extended with a configurable threshold and export.
+
+- `workcellfit/robustness.py` moves the base pose and the part pose, then re-runs the path-continuous check. Each trial succeeds only when the whole path is feasible.
+- Assumptions, stated so the numbers are not over-read: only the base and part poses move; each axis moves independently and uniformly between its low and high value; base offsets act in the base frame and part offsets in the part frame; a roll/pitch/yaw range is a box, not a 3D angular tolerance; the robot, tool and seam do not move.
+- Scenario settings: a `robustness:` block with `trials`, `seed`, `required_success_rate`, `max_placements`, and optional `base:` and `part:` sections, each with `xyz_m` and `rpy_deg` lists of 3 `[low, high]` pairs. Defaults: 50 trials, seed from `run.seed`, required rate 0.95, one placement, zero ranges (no error at all). The block needs a `path:` block, because a trial is a path-continuous check.
+- `seed` defaults to `run.seed`; `--seed` overrides both unless the file sets `robustness.seed` itself. Two independent streams come from the seed: one samples the offsets, one seeds the IK. The same scenario and seed give the same results.
+- The required success rate is an acceptance rule, not a statistical guarantee. The report gives the observed rate only: no confidence interval and no confidence level. Five successful trials do not prove 95% reliability.
+- `max_placements` bounds the comparison. The pool is the feasible grid poses; when the pool is larger than the cap, a seeded random sample is used, kept in grid order. Every tested pose gets the same offset sequence, so the rates differ by pose, not by sample. The default is 1, so the test is never exhaustive unless asked.
+- The CLI prints the label "preliminary kinematic robustness only", the seed, trials, threshold, both ranges, one block per tested placement (pose, successes, failures, observed rate, verdict, failure reasons), the min and max observed rate, the total runtime, and the statistical note. With no feasible placement it prints that it skipped the test.
+- The JSON gains a `robustness` block and the CSV set gains `<name>_robustness.csv`. Both carry the seed, trials, threshold, ranges, successes, failures, observed rate, verdict, failure reasons, runtime and the placement. The runtime is a measurement, so it is the one value that changes on a rerun; the results do not.
+- Export lists `preliminary_robustness` under `checked` and `statistical_confidence` under `not_checked`.
+- The report is not a manufacturing tolerance, a safety factor or a prediction of a real cell. No tolerance value is set by this project: the caller chooses the ranges.
+- Collision is still not checked, so a trial can succeed through a fixture.
+
