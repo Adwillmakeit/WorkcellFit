@@ -107,6 +107,12 @@ The project exercises skills that transfer across robotics, automation, and soft
 
 ### 5.1 Modules
 
+The table below is the target design, not a list of what exists today.
+`STATUS.md` is the authoritative feature table. The code has `robots`,
+`kinematics`, `tasks`, `pathik`, `placement`, `robustness`, `validation`,
+`scenario`, `cli`, `export` and `web`. The modules `reachability`, `collision`,
+`scoring`, `explain` and `io` are not built.
+
 | Module | Responsibility |
 | --- | --- |
 | `robots` | Load URDFs and datasheet metadata; expose kinematic chain, joint limits, link geometry, TCP |
@@ -137,7 +143,7 @@ The project exercises skills that transfer across robotics, automation, and soft
 - **Kinematics:** forward kinematics, the geometric Jacobian, and inverse kinematics are implemented in this repository on top of NumPy and SciPy. No kinematics library is a runtime dependency; owning the numerics is a learning goal and a correctness goal, since we validate it ourselves.
 - **IK numerics:** analytic solutions where the arm allows them (Pieper for a 6R arm with a spherical wrist), damped least squares with multiple restarts as the general fallback, all written here. SciPy supplies linear algebra and least-squares building blocks, not the solver policy.
 - **Test oracle:** `roboticstoolbox-python` is used inside tests only, to cross-check our FK and IK against an independent implementation. It is a test-only extra and must never be imported by engine modules.
-- **Collision:** PyBullet for robot-versus-environment, tool-versus-part, and self-collision checks, reporting clearance as a distance. PyBullet is an optional extra and is not installed; collision checking is not implemented (Section 16.5). If it will not install on the target machine, stop and report it; only then consider `python-fcl` or `trimesh`, and record the change in Section 16.
+- **Collision:** PyBullet for robot-versus-environment, tool-versus-part, and self-collision checks, reporting clearance as a distance. PyBullet is an optional extra and is not installed; collision checking is not implemented (Section 16.4). If it will not install on the target machine, stop and report it; only then consider `python-fcl` or `trimesh`, and record the change in Section 16.
 - **Optimization:** written here as well — the exhaustive grid baseline first, then CMA-ES or particle swarm implemented in-repository and compared against it on evaluation count. No optimizer package is pulled in for this.
 - **Data:** YAML scenarios (`pyyaml`), JSON and CSV results, and NumPy `.npz` caches for reachability maps. No database, and no Parquet until an approved dependency provides it.
 - **Viewer and figures:** `matplotlib` for static figures, and a small static HTML/JS page that loads the exported results JSON so the demo needs no backend. Any third-party JS library or optional live-server wrapper is proposed and approved before use, not assumed.
@@ -386,7 +392,7 @@ Locked choices, recorded December 2026. Where this section conflicts with earlie
 ### 16.1 Stack
 
 - **Python 3.11.**
-- **Dependencies:** `numpy`, `scipy`, `pytest`, `pyyaml`, `matplotlib`, `pybullet`. Nothing else is added without asking first.
+- **Dependencies:** `numpy`, `scipy`, `pytest`, `pyyaml`, `matplotlib`, `pybullet`. Nothing else is added without asking first. `pytest` and the approved `ruff` are development tools in the `dev` extra; `matplotlib`, `pybullet` and the test oracle are extras (Section 16.14).
 - **Forward kinematics, Jacobian and inverse kinematics are our own code.** Learning the numerics is an explicit goal; these are not outsourced to a library.
 - **`roboticstoolbox-python` is a test-only oracle.** It is imported by tests to cross-check our FK/IK results and must not be used by the engine.
 - **Collision checking uses PyBullet.** If PyBullet fails to install on the target machine, stop and report the failure before falling back to `python-fcl` or `trimesh`. PyBullet is an optional extra, not a required dependency (Section 16.5).
@@ -405,16 +411,16 @@ All of these are scenario-file settings, not constants. Defaults:
 
 ```yaml
 criteria:
-  feasibility:
-    required_waypoint_pass_rate: 1.0    # 100% of seam waypoints must pass
-  robustness:
-    min_feasible_fraction: 0.95         # at least 95% of Monte Carlo samples
-    tolerated_error_feasible_fraction: 0.95  # level the error radius is measured at
-  collision:
-    min_clearance_m: 0.010              # 10 mm
-  joint_limits:
-    min_margin_fraction: 0.05           # 5% of each joint's range
+  required_waypoint_pass_rate: 1.0   # 100% of seam waypoints must pass
+  joint_limit_margin: 0.05           # 5% of each joint's range
+
+robustness:
+  required_success_rate: 0.95        # acceptance rule, not a guarantee
 ```
+
+These keys are the ones the loader accepts today. The 10 mm clearance and the
+tolerated-error radius are targets: no module reads them yet. Unknown keys are
+rejected (Section 16.4).
 
 - **Feasible placement:** 100% of seam waypoints pass every check — reachable, within joint limits, collision-free, and joined by a continuous path. A single failing waypoint fails the placement.
 - **Robust placement:** at least 95% of Monte Carlo samples remain feasible.
@@ -497,7 +503,7 @@ Implemented December 2026, extended with a configurable threshold and export.
 - Assumptions, stated so the numbers are not over-read: only the base and part poses move; each axis moves independently and uniformly between its low and high value; base offsets act in the base frame and part offsets in the part frame; a roll/pitch/yaw range is a box, not a 3D angular tolerance; the robot, tool and seam do not move.
 - Scenario settings: a `robustness:` block with `trials`, `seed`, `required_success_rate`, `max_placements`, and optional `base:` and `part:` sections, each with `xyz_m` and `rpy_deg` lists of 3 `[low, high]` pairs. Defaults: 50 trials, seed from `run.seed`, required rate 0.95, one placement, zero ranges (no error at all). The block needs a `path:` block, because a trial is a path-continuous check.
 - `seed` defaults to `run.seed`; `--seed` overrides both unless the file sets `robustness.seed` itself. Two independent streams come from the seed: one samples the offsets, one seeds the IK. The same scenario and seed give the same results.
-- The required success rate is an acceptance rule, not a statistical guarantee. The report gives the observed rate only: no confidence interval and no confidence level. Five successful trials do not prove 95% reliability.
+- The required success rate is an acceptance rule, not a statistical guarantee. The report gives the observed rate and a 95% Wilson interval (Section 16.12). The interval is approximate. Five successful trials do not prove 95% reliability.
 - `max_placements` bounds the comparison. The pool is the feasible grid poses; when the pool is larger than the cap, a seeded random sample is used, kept in grid order. Every tested pose gets the same offset sequence, so the rates differ by pose, not by sample. The default is 1, so the test is never exhaustive unless asked.
 - The CLI prints the label "preliminary kinematic robustness only", the seed, trials, threshold, both ranges, one block per tested placement (pose, successes, failures, observed rate, verdict, failure reasons), the min and max observed rate, the total runtime, and the statistical note. With no feasible placement it prints that it skipped the test.
 - The JSON gains a `robustness` block and the CSV set gains `<name>_robustness.csv`. Both carry the seed, trials, threshold, ranges, successes, failures, observed rate, verdict, failure reasons, runtime and the placement. The runtime is a measurement, so it is the one value that changes on a rerun; the results do not.
@@ -528,4 +534,15 @@ Implemented December 2026.
 ### 16.13 README
 
 Added December 2026. `README.md` states what the tool does, what it checks, what it does not check, how to run it, the scenario format and the test command. It does not repeat the plan or claim results that were not measured.
+
+### 16.14 Development environment
+
+Added December 2026.
+
+- `AGENTS.md` is the entry point for a new contributor or an AI session: architecture, commands, conventions, test rules and limits. `STATUS.md` is the only detailed feature table. README links to it.
+- Every feature has one state: implemented, partially implemented, unimplemented, unverified or blocked. The rule for each state is in `AGENTS.md`.
+- Runtime dependencies are `numpy`, `scipy` and `pyyaml`. `pytest` and `ruff` are in the `dev` extra. `matplotlib` is in the `figures` extra because no module imports it yet. PyBullet and the oracle stay optional.
+- `scripts/check.py` compiles the sources, runs `ruff` when it is present, runs the tests and parses every example scenario. `.github/workflows/ci.yml` runs the same script on Ubuntu and Windows with Python 3.11. The workflow has not run on GitHub, because the repository has no remote.
+- `.gitattributes` fixes line endings on every platform. The license is MIT. The robot description keeps its own BSD-3-Clause license.
+- The older `WorkcellFit Project Plan.md` was folded into this document and removed. Git history keeps it.
 

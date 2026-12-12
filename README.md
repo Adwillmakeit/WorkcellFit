@@ -17,15 +17,21 @@ collisions, work angles, cycle time or safety.
 
 | Area | State |
 | --- | --- |
-| Forward kinematics, Jacobian, numerical IK (own code, NumPy/SciPy) | Done |
-| UR10e model from the ROS-Industrial description package | Done |
-| Per-waypoint feasibility, joint-limit margin, manipulability | Done |
-| Path-continuous IK (layered graph + dynamic programming) | Done |
-| Dense continuity re-check and tool-deviation report | Done |
-| Monte Carlo robustness with a 95% interval | Preliminary, kinematic only |
-| Collision checking | Not implemented |
-| Work-angle / travel-angle cone | Not implemented |
-| Second robot, optimizer, reachability map | Not implemented |
+| Transforms, forward kinematics, Jacobian, manipulability | Implemented |
+| Numerical IK (own code, NumPy/SciPy) | Implemented |
+| UR10e model from the pinned ROS-Industrial description | Implemented |
+| Per-waypoint feasibility and joint-limit margin | Implemented |
+| Path-continuous IK (layered graph + dynamic programming) | Implemented |
+| Dense continuity re-check and tool-deviation report | Partially implemented |
+| Monte Carlo robustness with a 95% interval | Partially implemented |
+| Collision checking | Blocked |
+| Work-angle / travel-angle cone | Unimplemented |
+| Reachability map, optimizer, second robot | Unimplemented |
+| FK/IK against an independent oracle | Unverified |
+| Local web viewer | Unverified and frozen |
+
+`STATUS.md` gives the state of every feature, with its test and example.
+The five states are defined in `AGENTS.md`.
 
 Collision checking is deferred: PyBullet has no wheel for the development
 machine (see `PROJECT.md` 16.4). Every exported result says that collision is
@@ -33,20 +39,28 @@ not checked.
 
 ## Quick start
 
-Python 3.11 and the packages in `pyproject.toml` (`numpy`, `scipy`, `pytest`,
-`pyyaml`, `matplotlib`) are enough.
+Python 3.11 is required. The runtime needs `numpy`, `scipy` and `pyyaml`.
+`pytest` and `ruff` are in the `dev` extra.
 
 ```bash
 python -m venv .venv
-./.venv/Scripts/activate        # Windows; use source .venv/bin/activate elsewhere
-pip install -e .
+
+# Windows
+./.venv/Scripts/activate
+# macOS or Linux
+source .venv/bin/activate
+
+python -m pip install -e ".[dev]"
 
 python -m workcellfit scenarios/path_seam.yaml --out results
 python -m pytest
 ```
 
-The last command writes `results/path_seam.json`, `results/path_seam.csv` and
-`results/path_seam_dense.csv`.
+The UR10e description lives in the repository, not inside the Python package.
+Run the tool from the clone, or pass `--robot-dir` with a description folder.
+The run writes `results/path_seam.json`, `results/path_seam.csv` and
+`results/path_seam_dense.csv`. The versions used for the numbers in this file
+are listed in `STATUS.md`. A different machine can give different runtimes.
 
 ## Example output
 
@@ -150,38 +164,56 @@ Limits that matter:
 - The DH cross-check in the tests uses numbers from the same URDF data. There
   is no third-party oracle yet (`roboticstoolbox-python` is an optional extra).
 
-## Tests
+## Checks
 
 ```bash
 python -m pytest
+python scripts/check.py
 ```
+
+`scripts/check.py` compiles the sources, runs `ruff` when it is installed,
+runs the tests and parses every file in `scenarios/`. It returns 0 only when
+every step passes.
 
 The suite covers transforms, forward kinematics against a closed-form planar
 arm, the Jacobian against finite differences, IK round trips, UR10e link
-lengths and reach, scenario parsing, path continuity, robustness and dense
-validation.
+lengths and reach, scenario parsing, path continuity, robustness, dense
+validation and the example scenarios.
+
+The local viewer is frozen. Start it with `python -m workcellfit.web`.
 
 ## Layout
 
 ```
 workcellfit/
-  kinematics/   forward kinematics, Jacobian, DLS inverse kinematics
+  transform.py  SE(3) helpers
+  robots/       joint model, URDF and XACRO loading, robot catalog
+  kinematics/   forward kinematics, Jacobian, DLS inverse kinematics, manipulability
   placement/    per-waypoint feasibility, base grid
   tasks/        seam and free-spin sampling
   pathik.py     layered graph + dynamic programming
   validation.py dense re-check and tool deviation
   robustness.py Monte Carlo re-check and interval
+  scenario.py   YAML scenario parsing
+  cli.py        command line
   export.py     JSON and CSV
   web/          frozen local viewer
-scenarios/      example scenario files
+scenarios/      reproducible example scenarios
 data/robots/    UR10e description and provenance
+scripts/        check and measurement scripts
 tests/          unit and end-to-end tests
 ```
+
+## License
+
+MIT. The UR10e description under `data/robots/ur10e/` keeps its own
+BSD-3-Clause license; see `data/robots/SOURCES.md`.
 
 ## Background
 
 The design and the locked decisions are in `PROJECT.md`. Weaknesses, planned
-work and validation goals are in that file, sections 9 and 16. This project does
+work and validation goals are in that file, sections 9 and 16. If you are new
+to the project, read `STATUS.md` and `AGENTS.md` first. This project does
 not claim a new base-placement method; reachability maps and base placement are
 well studied. The contribution is an open, explainable, tested implementation
 with stated limits.
