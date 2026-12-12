@@ -505,3 +505,27 @@ Implemented December 2026, extended with a configurable threshold and export.
 - The report is not a manufacturing tolerance, a safety factor or a prediction of a real cell. No tolerance value is set by this project: the caller chooses the ranges.
 - Collision is still not checked, so a trial can succeed through a fixture.
 
+### 16.11 Dense continuity check
+
+Implemented December 2026.
+
+- Path continuity was decided only at the waypoints given to the solver, so a discontinuity between two waypoints could pass. `workcellfit/validation.py` addresses that: `densify` inserts `dense_factor - 1` intermediate waypoints on every seam segment, and the path-continuous check runs again on the denser seam with its own IK random stream.
+- The dense run also measures the tool departure from the straight chord between two dense waypoints while the joints interpolate linearly at 25%, 50% and 75% of the segment. It reports the largest position error and the largest axis error. On a curved seam the chord is a local approximation.
+- Scenario settings: a `validation:` block with `dense_factor` (2 to 20, default 2), `max_placements` (default 3) and optional `max_tool_deviation_m`. Without the last value the deviation is reported, not gated. The block needs a `path:` block.
+- A placement passes only when the denser seam has a continuous path and, if a limit is set, the tool deviation stays under it. The rejection is labelled `path` or `tool_deviation`.
+- The check is sampled. It reduces the chance of a missed discontinuity; it is not a proof, and collision is still not checked.
+- Export: a `validation` block in the JSON, `scope` and `tested_all_feasible_placements` to state the coverage, and a `<name>_dense.csv` table. `dense_continuity` goes under `checked` only when at least one placement was tested, and under `not_checked` when none was. Untested feasible placements add `dense_continuity_for_untested_placements` to `not_checked`.
+
+### 16.12 Confidence interval on the robustness rate
+
+Implemented December 2026.
+
+- The robustness report now gives a 95% Wilson score interval around the observed success rate, in addition to the observed rate and the verdict.
+- The interval is approximate: it assumes independent trials, while all trials share one IK random stream and one offset sequence. It describes sampling noise only. It is not a guarantee that a real cell meets the threshold, and it does not include model error, collision or process effects.
+- A confidence interval is now reported, so `statistical_guarantee` replaces `statistical_confidence` under `not_checked`.
+- Export: `success_rate_interval` with `confidence`, `low` and `high` in the JSON, and `ci_low` and `ci_high` columns in the robustness CSV.
+
+### 16.13 README
+
+Added December 2026. `README.md` states what the tool does, what it checks, what it does not check, how to run it, the scenario format and the test command. It does not repeat the plan or claim results that were not measured.
+
