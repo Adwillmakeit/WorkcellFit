@@ -38,5 +38,8 @@ def load_robot(name: str = "ur10e", directory: str | Path | None = None) -> Robo
         raise ValueError(f"unknown robot {name!r}; available: {', '.join(AVAILABLE)}")
     root = Path(directory) if directory is not None else DATA_DIR / name
     if not root.is_dir():
-        raise FileNotFoundError(f"robot description not found: {root}")
+        raise FileNotFoundError(
+            f"robot description not found: {root}. Run from the repository "
+            "root, or pass --robot-dir with the description directory."
+        )
     return _load(root, name)

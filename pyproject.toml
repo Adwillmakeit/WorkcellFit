@@ -6,20 +6,36 @@ build-backend = "setuptools.build_meta"
 name = "workcellfit"
 version = "0.1.0"
 description = "Robot reachability and base-placement tool for welding cells"
+readme = "README.md"
+license = {file = "LICENSE"}
 requires-python = ">=3.11"
-# PyBullet and roboticstoolbox-python are optional; see PROJECT.md section 16.5.
-# The reachability engine installs and runs without them.
+authors = [{name = "WorkcellFit contributors"}]
+keywords = ["robotics", "inverse kinematics", "base placement", "welding"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Topic :: Scientific/Engineering",
+]
+# See PROJECT.md 16.14. matplotlib is planned for figures but no module
+# imports it yet, so it is an extra. PyBullet and the test oracle stay
+# optional (PROJECT.md 16.4 and 16.6).
 dependencies = [
     "numpy",
     "scipy",
-    "pytest",
     "pyyaml",
-    "matplotlib",
 ]
 
 [project.optional-dependencies]
+dev = ["pytest", "ruff"]
+figures = ["matplotlib"]
 collision = ["pybullet"]
 oracle = ["roboticstoolbox-python"]
+
+[project.scripts]
+workcellfit = "workcellfit.cli:main"
 
 [tool.setuptools.packages.find]
 include = ["workcellfit*"]
@@ -31,3 +47,10 @@ include = ["workcellfit*"]
 testpaths = ["tests"]
 pythonpath = ["."]
 addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
