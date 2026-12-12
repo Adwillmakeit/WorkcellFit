@@ -1,0 +1,16 @@
+# Keep the working tree consistent on every platform.
+* text=auto eol=lf
+
+# Windows scripts keep CRLF.
+*.ps1 text eol=crlf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary data must not be converted or diffed as text.
+*.stl binary
+*.dae binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.pdf binary
