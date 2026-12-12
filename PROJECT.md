@@ -456,10 +456,36 @@ Implemented December 2026.
 - Scenario settings: a `path:` block with `max_joint_jump_deg` (default 40) and `seeds_per_layer` (default 2). Without the block the CLI uses the faster per-point grid check and says so.
 - The check is slower than the per-point check, because every waypoint is solved for several seeds and frames.
 - Collisions are still not checked, so a continuous path can pass through a fixture.
+- The free spin is sampled on a finite grid, so a missing path is not proof that no physical path exists (Section 16.9).
 
 ### 16.8 Working rhythm
 
 - Sequential part-time work at roughly 8 to 10 hours per week, with no fixed deadline.
 - The week ranges in the Section 11 roadmap are indicative guides, not commitments.
 - The existing cut list still applies if time runs short: drop additional robots and the optimizer comparison first, never validation.
+
+### 16.9 Free-spin sampling is discrete
+
+Recorded December 2026.
+
+- A waypoint is tested only at the spin frames that `Seam.frames` generates: `spin_samples` angles, spaced 360/`spin_samples` degrees. The default is 12, which is a 30 degree step.
+- The spin samples are a search grid, not a process limit. The torch itself turns freely, so a path between two samples can exist even when no sample finds it.
+- Measured with `scripts/spin_sensitivity.py` on the UR10e: a 3-waypoint straight seam, one base pose at the origin, a 40 degree jump limit and 2 restarts. "Step" is the largest joint change along the chosen path.
+
+| spin samples | step, comfortable seam | runtime, s | step, near-reach seam | runtime, s |
+| --- | --- | --- | --- | --- |
+| 1 | 12.73 deg | 1.05 | no path | 0.38 |
+| 2 | 10.96 deg | 0.16 | 26.59 deg | 1.19 |
+| 4 | 10.96 deg | 0.30 | 26.59 deg | 2.36 |
+| 12 | 10.96 deg | 0.88 | 26.59 deg | 6.59 |
+| 36 | 10.96 deg | 2.56 | 26.59 deg | 20.84 |
+| 72 | 10.96 deg | 5.20 | 26.59 deg | 41.65 |
+
+- The spin count changes the answer. On the near-reach seam, one spin sample found no path, while two or more samples found a 26.59 degree path. On a 3 by 3 grid of base poses, 3 of 9 poses passed at one sample and 4 of 9 passed at two or more.
+- On the comfortable seam, one sample still found a path, but with a larger step: 12.73 degrees against 10.96 degrees. On a 3 by 3 grid, 6 of 9 poses passed at one sample and 9 of 9 passed at two or more.
+- The seam rows use 2 IK restarts; the grid rows use 1, which keeps the 9-pose grid runtime down. The script prints both settings, and a grid number must be read with that setting in mind.
+- Runtime grows about linearly with the spin count: roughly 0.07 s for each extra spin sample per base pose on this machine. The 1.05 s at the first row includes one-off warm-up of the first IK call.
+- The largest joint step stops improving once the grid is fine enough, here at two samples. More samples add runtime and graph nodes but do not change the chosen path.
+- These numbers belong to this robot, seam and machine. They show that the resolution matters; they are not a general rule.
+- Report a coarse result as "no path at this spin resolution". Never report it as "no feasible placement" or "no physical path".
 

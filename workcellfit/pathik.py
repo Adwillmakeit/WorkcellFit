@@ -21,6 +21,11 @@ If a layer has no solution, the failure reason is ``unreachable`` or
 legal edge crosses from the previous layer, the reason is ``discontinuous``:
 the arm can reach both waypoints, but not in one continuous motion.
 
+A layer is a sample of the solutions, not all of them: the free spin is a
+finite grid, so the solver can miss a configuration between two frames. A
+failure therefore means "no path at this spin resolution", not "no physical
+path" (PROJECT.md 16.9).
+
 Collision is still not part of this check (PROJECT.md 16.4).
 """
 
