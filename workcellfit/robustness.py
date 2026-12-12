@@ -24,9 +24,11 @@ Assumptions, stated so the numbers are not over-read:
   range of zero means no assumption at all.
 
 The required success rate is an acceptance rule, not a statistical guarantee.
-Five successful trials do not prove 95% reliability: the observed rate has a
-wide uncertainty, and this module reports neither a confidence interval nor a
-confidence level.
+Five successful trials do not prove 95% reliability. The module therefore
+reports a 95% Wilson interval around the observed rate. That interval treats
+the trials as independent draws; the shared IK random stream and shared offset
+sequence make this approximate, so the interval is a description of sampling
+noise, not a guarantee about a real cell.
 
 What the report is not: a manufacturing tolerance, a safety factor, or a
 prediction of a real cell. It is a preliminary kinematic robustness estimate.
@@ -40,6 +42,7 @@ import time
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.stats import norm
 
 from workcellfit.pathik import DEFAULT_MAX_JOINT_JUMP, evaluate_path
 from workcellfit.placement import PlacementCriteria
@@ -49,9 +52,38 @@ from workcellfit.transform import transform
 
 PRELIMINARY_LABEL = "preliminary kinematic robustness only"
 STATISTICAL_NOTE = (
-    "The success rate is observed, not a confidence level. The threshold is "
-    "an acceptance rule, not a statistical guarantee."
+    "The success rate is observed. The 95% interval is a Wilson binomial "
+    "interval and is approximate, because the trials share one random stream. "
+    "The threshold is an acceptance rule, not a confidence level."
 )
+CONFIDENCE_LEVEL = 0.95
+
+
+def wilson_interval(
+    successes: int, trials: int, confidence: float = CONFIDENCE_LEVEL
+) -> tuple[float, float]:
+    """Wilson score interval for a binomial success rate.
+
+    Better than the normal approximation when the count is small or the rate
+    is near 0 or 1, which is the usual case here with a few dozen trials. The
+    interval is clipped to [0, 1].
+    """
+    if not 0 < trials:
+        raise ValueError("trials must be positive")
+    if not 0 <= successes <= trials:
+        raise ValueError("successes must be between 0 and trials")
+    if not 0.0 < confidence < 1.0:
+        raise ValueError("confidence must be in (0, 1)")
+    z = float(norm.ppf(0.5 + confidence / 2.0))
+    fraction = successes / trials
+    denominator = 1.0 + z * z / trials
+    centre = (fraction + z * z / (2.0 * trials)) / denominator
+    half = (
+        z
+        * np.sqrt(fraction * (1.0 - fraction) / trials + z * z / (4.0 * trials * trials))
+        / denominator
+    )
+    return max(0.0, centre - half), min(1.0, centre + half)
 
 
 def _pairs(value) -> tuple[tuple[float, float], ...]:
@@ -148,6 +180,15 @@ class RobustnessReport:
     @property
     def required_success_rate(self) -> float:
         return self.settings.required_success_rate
+
+    @property
+    def confidence(self) -> float:
+        return CONFIDENCE_LEVEL
+
+    @property
+    def success_rate_interval(self) -> tuple[float, float]:
+        """Approximate 95% interval for the observed success rate."""
+        return wilson_interval(self.successes, self.trials, self.confidence)
 
     @property
     def robust(self) -> bool:

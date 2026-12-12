@@ -23,6 +23,7 @@ from workcellfit.robustness import (
     PlacementComparison,
 )
 from workcellfit.scenario import Scenario
+from workcellfit.validation import DENSE_LABEL, DENSE_NOTE, DenseValidation
 
 CSV_FIELDS = (
     "index",
@@ -54,6 +55,28 @@ ROBUSTNESS_CSV_FIELDS = (
     "success_rate",
     "verdict",
     "failure_reasons",
+    "ci_low",
+    "ci_high",
+    "runtime_s",
+    "label",
+)
+
+DENSE_CSV_FIELDS = (
+    "index",
+    "x_m",
+    "y_m",
+    "z_m",
+    "yaw_deg",
+    "dense_factor",
+    "sparse_waypoints",
+    "dense_waypoints",
+    "feasible",
+    "verdict",
+    "rejected_by",
+    "pass_rate",
+    "max_joint_step_deg",
+    "max_tool_deviation_mm",
+    "max_tool_angle_deg",
     "runtime_s",
     "label",
 )
@@ -116,6 +139,7 @@ def robustness_document(comparison: PlacementComparison) -> dict:
     settings = comparison.settings
     placements = []
     for index, report in enumerate(comparison.reports):
+        low, high = report.success_rate_interval
         placements.append(
             {
                 "index": index,
@@ -126,6 +150,11 @@ def robustness_document(comparison: PlacementComparison) -> dict:
                 "successes": report.successes,
                 "failures": report.failures,
                 "success_rate": round(report.success_fraction, 6),
+                "success_rate_interval": {
+                    "confidence": report.confidence,
+                    "low": round(low, 6),
+                    "high": round(high, 6),
+                },
                 "verdict": report.verdict,
                 "failure_reasons": dict(report.failure_reasons),
                 "runtime_s": round(report.runtime_s, 3),
@@ -135,6 +164,7 @@ def robustness_document(comparison: PlacementComparison) -> dict:
     return {
         "label": PRELIMINARY_LABEL,
         "statistical_note": STATISTICAL_NOTE,
+        "confidence_level": 0.95,
         "seed": settings.seed,
         "trials": settings.trials,
         "required_success_rate": settings.required_success_rate,
@@ -148,10 +178,89 @@ def robustness_document(comparison: PlacementComparison) -> dict:
     }
 
 
+def _dense_scope(validation: DenseValidation) -> str:
+    """What the dense report covers: which placements, at which spacing."""
+    tested = len(validation.reports)
+    feasible = validation.feasible_placements
+    factor = validation.settings.dense_factor
+    if tested == 0:
+        return "No placement was dense-checked, so there is nothing to report."
+    if tested < feasible:
+        return (
+            f"Dense-checked {tested} of {feasible} feasible placements at "
+            f"dense_factor={factor}. The other {feasible - tested} were not "
+            "dense-checked, and no other spacing was tried."
+        )
+    return (
+        f"Dense-checked all {feasible} feasible placements at "
+        f"dense_factor={factor}. No other spacing was tried."
+    )
+
+
+def dense_document(validation: DenseValidation) -> dict:
+    """What was dense-checked, at which spacing, and what came out."""
+    settings = validation.settings
+    placements = []
+    for index, report in enumerate(validation.reports):
+        placements.append(
+            {
+                "index": index,
+                **_pose(report.base_pose),
+                "dense_factor": report.dense_factor,
+                "sparse_waypoints": report.sparse_waypoints,
+                "dense_waypoints": report.dense_waypoints,
+                "feasible": bool(report.feasible),
+                "verdict": report.verdict,
+                "rejected_by": report.rejected_by,
+                "pass_rate": round(report.pass_rate, 6),
+                "max_joint_step_deg": (
+                    None
+                    if report.max_joint_step is None
+                    else round(math.degrees(report.max_joint_step), 4)
+                ),
+                "max_tool_deviation_mm": (
+                    None
+                    if report.max_tool_deviation_m is None
+                    else round(report.max_tool_deviation_m * 1000.0, 4)
+                ),
+                "max_tool_angle_deg": (
+                    None
+                    if report.max_tool_angle_deg is None
+                    else round(report.max_tool_angle_deg, 4)
+                ),
+                "rejection": (
+                    None
+                    if report.rejection is None
+                    else {
+                        "index": report.rejection.index,
+                        "reason": report.rejection.reason,
+                    }
+                ),
+                "runtime_s": round(report.runtime_s, 3),
+                "label": report.label,
+            }
+        )
+    return {
+        "label": DENSE_LABEL,
+        "note": DENSE_NOTE,
+        "scope": _dense_scope(validation),
+        "dense_factor": settings.dense_factor,
+        "max_tool_deviation_m": settings.max_tool_deviation_m,
+        "feasible_placements": validation.feasible_placements,
+        "max_placements": settings.max_placements,
+        "tested_placements": len(placements),
+        "tested_all_feasible_placements": len(placements) >= validation.feasible_placements,
+        "passed": validation.passed,
+        "runtime_s": round(validation.runtime_s, 3),
+        "placements": placements,
+    }
+
+
 def results_document(
     scenario: Scenario,
     results: list[PlacementResult],
     comparison: PlacementComparison | None = None,
+    validation: DenseValidation | None = None,
 ) -> dict:
     """The full JSON export: what was asked, what was found, what was not checked."""
     records = result_records(results)
@@ -161,7 +270,16 @@ def results_document(
     not_checked = ["collision", "work_angle_cone"]
     if comparison is not None:
         checked.append("preliminary_robustness")
-        not_checked.append("statistical_confidence")
+        not_checked.append("statistical_guarantee")
+    if validation is not None:
+        # Only claim the check when at least one placement was tested. The
+        # scope field says how many of the feasible placements it covers.
+        if validation.reports:
+            checked.append("dense_continuity")
+        else:
+            not_checked.append("dense_continuity")
+        if len(validation.reports) < validation.feasible_placements:
+            not_checked.append("dense_continuity_for_untested_placements")
     document = {
         "scenario": {
             "name": scenario.name,
@@ -185,6 +303,8 @@ def results_document(
     }
     if comparison is not None:
         document["robustness"] = robustness_document(comparison)
+    if validation is not None:
+        document["validation"] = dense_document(validation)
     return document
 
 
@@ -213,15 +333,16 @@ def write_results(
     scenario: Scenario,
     results: list[PlacementResult],
     comparison: PlacementComparison | None = None,
+    validation: DenseValidation | None = None,
 ) -> tuple[Path, ...]:
     """Write the JSON and CSV files into ``directory``.
 
     Returns the paths written: the results JSON and CSV, plus the robustness
-    CSV when a comparison is given.
+    and dense CSV when those reports are given.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    document = results_document(scenario, results, comparison)
+    document = results_document(scenario, results, comparison, validation)
 
     json_path = directory / f"{scenario.name}.json"
     json_path.write_text(
@@ -234,6 +355,15 @@ def write_results(
     paths = [json_path, csv_path]
     if comparison is not None:
         robustness_path = directory / f"{scenario.name}_robustness.csv"
-        _write_csv(robustness_path, ROBUSTNESS_CSV_FIELDS, document["robustness"]["placements"])
+        # The interval is nested in the JSON; flatten it for the CSV.
+        rows = []
+        for record in document["robustness"]["placements"]:
+            interval = record["success_rate_interval"]
+            rows.append({**record, "ci_low": interval["low"], "ci_high": interval["high"]})
+        _write_csv(robustness_path, ROBUSTNESS_CSV_FIELDS, rows)
         paths.append(robustness_path)
+    if validation is not None:
+        dense_path = directory / f"{scenario.name}_dense.csv"
+        _write_csv(dense_path, DENSE_CSV_FIELDS, document["validation"]["placements"])
+        paths.append(dense_path)
     return tuple(paths)

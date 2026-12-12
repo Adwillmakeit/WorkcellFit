@@ -15,6 +15,7 @@ from workcellfit.robustness import (
     run_robustness,
     run_robustness_comparison,
     select_placements,
+    wilson_interval,
 )
 from workcellfit.tasks import Seam
 from workcellfit.transform import transform
@@ -110,6 +111,25 @@ def test_the_threshold_is_configurable_and_reported():
     assert not strict.robust and strict.verdict == "fail"
     assert relaxed.robust and relaxed.verdict == "pass"
     assert strict.label == PRELIMINARY_LABEL
+    low, high = strict.success_rate_interval
+    assert low < strict.success_fraction < high
+    assert strict.confidence == pytest.approx(0.95)
+
+
+def test_wilson_interval_is_bounded_and_sensible():
+    assert wilson_interval(0, 10)[0] == pytest.approx(0.0)
+    assert wilson_interval(0, 10)[1] == pytest.approx(0.2775, abs=1e-3)
+    assert wilson_interval(10, 10)[1] == pytest.approx(1.0)
+    assert wilson_interval(10, 10)[0] == pytest.approx(0.7225, abs=1e-3)
+    low, high = wilson_interval(5, 10)
+    assert low < 0.5 < high
+    assert low == pytest.approx(1.0 - high)
+    with pytest.raises(ValueError, match="trials"):
+        wilson_interval(0, 0)
+    with pytest.raises(ValueError, match="successes"):
+        wilson_interval(11, 10)
+    with pytest.raises(ValueError, match="confidence"):
+        wilson_interval(1, 2, confidence=1.0)
 
 
 def test_select_placements_is_bounded_and_reproducible():

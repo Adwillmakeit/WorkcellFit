@@ -125,6 +125,44 @@ def test_load_from_yaml_file(tmp_path):
     assert scenario.seam.n_waypoints == 2
 
 
+def test_validation_block_needs_a_path_block():
+    document = minimal()
+    document["validation"] = {"dense_factor": 2}
+    with pytest.raises(ScenarioError, match="path block"):
+        parse_scenario(document)
+
+
+def test_validation_defaults_and_values_are_parsed():
+    document = minimal()
+    document["path"] = {}
+    document["validation"] = {}
+    settings = parse_scenario(document).validation
+    assert settings.dense_factor == 2
+    assert settings.max_placements == 3
+    assert settings.max_tool_deviation_m is None
+
+    document["validation"] = {
+        "dense_factor": 5,
+        "max_placements": 2,
+        "max_tool_deviation_m": 0.001,
+    }
+    settings = parse_scenario(document).validation
+    assert settings.dense_factor == 5
+    assert settings.max_placements == 2
+    assert settings.max_tool_deviation_m == pytest.approx(0.001)
+
+
+def test_validation_rejects_a_bad_factor_and_unknown_key():
+    document = minimal()
+    document["path"] = {}
+    document["validation"] = {"dense_factor": 1}
+    with pytest.raises(ScenarioError, match="dense_factor"):
+        parse_scenario(document)
+    document["validation"] = {"spacing": 2}
+    with pytest.raises(ScenarioError, match="unknown key"):
+        parse_scenario(document)
+
+
 def test_robustness_block_needs_a_path_block():
     document = minimal()
     document["robustness"] = {"trials": 5}

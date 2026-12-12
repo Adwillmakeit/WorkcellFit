@@ -23,6 +23,13 @@ path:
   max_joint_jump_deg: 40.0
   seeds_per_layer: 2
 
+# Re-check the feasible placement on a denser seam. This catches
+# discontinuities that fall between the three waypoints above. The tool
+# deviation is reported; set max_tool_deviation_m to also gate on it.
+validation:
+  dense_factor: 4
+  max_placements: 1
+
 run:
   seed: 0
   restarts: 2

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from workcellfit.kinematics.fk import forward_kinematics
-from workcellfit.pathik import _advance, _continuous_mask, evaluate_path
+from workcellfit.pathik import _advance, continuous_mask, evaluate_path
 from workcellfit.placement.feasibility import PlacementCriteria, max_reach
 from workcellfit.robots.catalog import load_robot
 from workcellfit.robots.model import Joint, RobotModel
@@ -124,9 +124,9 @@ def test_only_continuous_joints_are_wrapped():
         name="sliding",
         joints=(Joint("j1", "prismatic", transform(), (1, 0, 0), -np.inf, np.inf),),
     )
-    assert not _continuous_mask(endless).any()
-    assert not _continuous_mask(sliding).any()
-    assert _continuous_mask(continuous).all()
+    assert not continuous_mask(endless).any()
+    assert not continuous_mask(sliding).any()
+    assert continuous_mask(continuous).all()
 
 
 def test_advance_wraps_a_continuous_joint():

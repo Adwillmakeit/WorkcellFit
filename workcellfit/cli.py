@@ -27,6 +27,12 @@ from workcellfit.robustness import (
     run_robustness_comparison,
 )
 from workcellfit.scenario import ScenarioError, load_scenario
+from workcellfit.validation import (
+    DENSE_LABEL,
+    DENSE_NOTE,
+    DenseValidation,
+    run_dense_validation,
+)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -95,11 +101,16 @@ def _print_robustness(comparison: PlacementComparison) -> None:
             f"  Placement {index}: x={pose[0, 3]:.3f} m, y={pose[1, 3]:.3f} m, "
             f"z={pose[2, 3]:.3f} m, yaw={yaw:.1f} deg"
         )
+        low, high = report.success_rate_interval
         print(
             f"    Successes: {report.successes}/{report.trials} "
             f"({report.success_fraction:.0%})   Failures: {report.failures}   "
             f"Verdict: {report.verdict} against "
             f"{report.required_success_rate:.0%}"
+        )
+        print(
+            f"    95% interval: {low:.0%} to {high:.0%} "
+            "(Wilson, approximate)"
         )
         print(f"    Failure reasons: {reasons or 'none'}")
     rates = [report.success_fraction for report in comparison.reports]
@@ -110,6 +121,72 @@ def _print_robustness(comparison: PlacementComparison) -> None:
     print(f"  Runtime: {comparison.runtime_s:.2f} s total")
     print(f"  {STATISTICAL_NOTE}")
     print("  Collision is not checked.")
+
+
+def _dense_validation(model, scenario, results) -> DenseValidation:
+    """Dense-check the placements with the path settings of the scenario."""
+    return run_dense_validation(
+        model,
+        scenario.seam,
+        results,
+        settings=scenario.validation,
+        part_pose=scenario.part_pose,
+        criteria=scenario.criteria,
+        tcp_offset=scenario.tcp_offset,
+        restarts=scenario.restarts,
+        max_joint_jump=np.radians(scenario.path.max_joint_jump_deg),
+        seeds_per_layer=scenario.path.seeds_per_layer,
+        seed=scenario.seed,
+    )
+
+
+def _print_dense(validation: DenseValidation) -> None:
+    """Print the spacing, one block per placement, and the honest note."""
+    settings = validation.settings
+    print(f"Dense continuity ({DENSE_LABEL})")
+    print(
+        f"  Factor: {settings.dense_factor}   Tool-deviation gate: "
+        f"{settings.max_tool_deviation_m if settings.max_tool_deviation_m is not None else 'reported only'}"
+    )
+    print(
+        f"  Tested {len(validation.reports)} of {validation.feasible_placements} "
+        f"feasible placements (max {settings.max_placements})"
+    )
+    if not validation.reports:
+        print("  Skipped: no feasible placement to test.")
+        return
+    for index, report in enumerate(validation.reports):
+        pose = report.base_pose
+        yaw = float(np.degrees(np.arctan2(pose[1, 0], pose[0, 0])))
+        print(
+            f"  Placement {index}: x={pose[0, 3]:.3f} m, y={pose[1, 3]:.3f} m, "
+            f"z={pose[2, 3]:.3f} m, yaw={yaw:.1f} deg"
+        )
+        print(
+            f"    Waypoints: {report.sparse_waypoints} to {report.dense_waypoints}   "
+            f"Verdict: {report.verdict}"
+        )
+        if report.rejected_by == "path" and report.rejection is not None:
+            print(
+                f"    No dense path: waypoint {report.rejection.index} "
+                f"({report.rejection.reason})"
+            )
+        if report.max_joint_step is not None:
+            print(
+                f"    Max joint step: {np.degrees(report.max_joint_step):.2f} deg"
+            )
+        if report.max_tool_deviation_m is not None:
+            print(
+                f"    Max tool deviation: {report.max_tool_deviation_m * 1000.0:.4f} mm, "
+                f"{report.max_tool_angle_deg:.4f} deg"
+            )
+        if report.rejected_by == "tool_deviation":
+            print("    Rejected: the tool left the seam chord by more than the limit.")
+    print(
+        f"  Passed {validation.passed} of {len(validation.reports)}   "
+        f"Runtime: {validation.runtime_s:.2f} s total"
+    )
+    print(f"  {DENSE_NOTE}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -192,8 +269,13 @@ def main(argv: list[str] | None = None) -> int:
         comparison = _robustness(model, scenario, results)
         _print_robustness(comparison)
 
+    validation = None
+    if scenario.validation is not None:
+        validation = _dense_validation(model, scenario, results)
+        _print_dense(validation)
+
     if args.out:
-        paths = write_results(args.out, scenario, results, comparison)
+        paths = write_results(args.out, scenario, results, comparison, validation)
         for path in paths:
             print(f"Wrote {path}")
     return 0

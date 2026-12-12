@@ -24,6 +24,7 @@ from workcellfit.placement import BaseGrid, PlacementCriteria
 from workcellfit.robustness import PerturbationRanges, RobustnessSettings
 from workcellfit.tasks import Seam
 from workcellfit.transform import transform
+from workcellfit.validation import ValidationSettings
 
 TOP_LEVEL = (
     "name",
@@ -35,6 +36,7 @@ TOP_LEVEL = (
     "criteria",
     "path",
     "robustness",
+    "validation",
     "run",
 )
 NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
@@ -152,6 +154,7 @@ class Scenario:
     restarts: int = 3
     path: PathSettings | None = None
     robustness: RobustnessSettings | None = None
+    validation: ValidationSettings | None = None
 
 
 def parse_scenario(document: Any) -> Scenario:
@@ -258,6 +261,16 @@ def _build(scenario: dict) -> Scenario:
             )
         robustness = _robustness_settings(scenario["robustness"], seed)
 
+    validation = None
+    if "validation" in scenario:
+        # The dense check re-runs the path check, so the path stage must be on.
+        if path is None:
+            raise ScenarioError(
+                "a validation block needs a path block: the dense check "
+                "re-runs the path-continuous check"
+            )
+        validation = _validation_settings(scenario["validation"])
+
     return Scenario(
         name=name,
         robot=robot,
@@ -270,6 +283,7 @@ def _build(scenario: dict) -> Scenario:
         restarts=restarts,
         path=path,
         robustness=robustness,
+        validation=validation,
     )
 
 
@@ -327,6 +341,31 @@ def _perturbation(value: Any, where: str) -> PerturbationRanges:
         return PerturbationRanges(
             xyz_m=_three_pairs(spec.get("xyz_m", [[0.0, 0.0]] * 3), f"{where}.xyz_m"),
             rpy_deg=_three_pairs(spec.get("rpy_deg", [[0.0, 0.0]] * 3), f"{where}.rpy_deg"),
+        )
+    except ValueError as exc:
+        raise ScenarioError(str(exc)) from None
+
+
+def _validation_settings(value: Any) -> ValidationSettings:
+    spec = _mapping(
+        value,
+        "validation",
+        optional=("dense_factor", "max_placements", "max_tool_deviation_m"),
+    )
+    deviation = spec.get("max_tool_deviation_m")
+    try:
+        return ValidationSettings(
+            dense_factor=_integer(
+                spec.get("dense_factor", 2), "validation.dense_factor", 2, 20
+            ),
+            max_placements=_integer(
+                spec.get("max_placements", 3), "validation.max_placements", 1, 100
+            ),
+            max_tool_deviation_m=(
+                None
+                if deviation is None
+                else _number(deviation, "validation.max_tool_deviation_m")
+            ),
         )
     except ValueError as exc:
         raise ScenarioError(str(exc)) from None

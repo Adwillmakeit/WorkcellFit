@@ -87,7 +87,7 @@ class PathResult:
         )
 
 
-def _continuous_mask(model: RobotModel) -> np.ndarray:
+def continuous_mask(model: RobotModel) -> np.ndarray:
     """True for each joint that may wrap freely, in ``q`` order.
 
     Only joints declared ``continuous`` wrap. An infinite limit alone is not
@@ -100,7 +100,7 @@ def _continuous_mask(model: RobotModel) -> np.ndarray:
     )
 
 
-def _joint_deltas(later, earlier, wrap: np.ndarray) -> np.ndarray:
+def joint_deltas(later, earlier, wrap: np.ndarray) -> np.ndarray:
     """Joint change from ``earlier`` to ``later``, wrapped where ``wrap``."""
     delta = np.asarray(later, dtype=float) - np.asarray(earlier, dtype=float)
     if np.any(wrap):
@@ -112,7 +112,7 @@ def _same_configuration(
     a: np.ndarray, b: np.ndarray, wrap: np.ndarray, tolerance: float = 1e-6
 ) -> bool:
     """True when two joint vectors describe the same pose up to full turns."""
-    return bool(np.max(np.abs(_joint_deltas(a, b, wrap))) <= tolerance)
+    return bool(np.max(np.abs(joint_deltas(a, b, wrap))) <= tolerance)
 
 
 def _add_unique(store: list[np.ndarray], q: np.ndarray, wrap: np.ndarray) -> None:
@@ -176,7 +176,7 @@ def _advance(
     """
     previous = np.asarray(previous, dtype=float)
     current = np.asarray(current, dtype=float)
-    deltas = _joint_deltas(current[None, :, :], previous[:, None, :], wrap)
+    deltas = joint_deltas(current[None, :, :], previous[:, None, :], wrap)
     steps = np.abs(deltas).max(axis=2)
     distances = np.linalg.norm(deltas, axis=2)
     total = np.where(steps <= max_joint_jump, previous_costs[:, None] + distances, np.inf)
@@ -204,9 +204,9 @@ def _reached_metrics(
     manipulability = min(
         yoshikawa(jacobian_from_state(model, state)) for state in states
     )
-    wrap = _continuous_mask(model)
+    wrap = continuous_mask(model)
     steps = [
-        float(np.max(np.abs(_joint_deltas(later, earlier, wrap))))
+        float(np.max(np.abs(joint_deltas(later, earlier, wrap))))
         for earlier, later in zip(q_path, q_path[1:])
     ]
     return reach_margin, limit_margin, manipulability, max(steps, default=0.0)
@@ -249,7 +249,7 @@ def solve_path(
 
     rng = np.random.default_rng(0) if rng is None else rng
     into_base = invert(base_pose)
-    wrap = _continuous_mask(model)
+    wrap = continuous_mask(model)
 
     layers: list[list[np.ndarray]] = []
     costs: list[np.ndarray] = []

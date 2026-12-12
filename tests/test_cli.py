@@ -124,7 +124,11 @@ def test_cli_exports_the_robustness_report(tmp_path, capsys):
     assert placement["success_rate"] == placement["successes"] / 2
     assert placement["verdict"] in ("pass", "fail")
     assert "preliminary_robustness" in document["checked"]
-    assert "statistical_confidence" in document["not_checked"]
+    assert "statistical_guarantee" in document["not_checked"]
+
+    interval = placement["success_rate_interval"]
+    assert interval["low"] <= placement["success_rate"] <= interval["high"]
+    assert interval["confidence"] == 0.95
 
     with (out / "tiny_robust_robustness.csv").open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
@@ -133,12 +137,92 @@ def test_cli_exports_the_robustness_report(tmp_path, capsys):
     assert rows[0]["trials"] == "2"
     assert rows[0]["seed"] == "5"
     assert rows[0]["verdict"] == placement["verdict"]
+    assert rows[0]["ci_low"] != "" and rows[0]["ci_high"] != ""
 
     second = tmp_path / "second"
     assert main([str(path), "--out", str(second), "--seed", "5"]) == 0
     first_document = strip_runtime(json.loads((out / "tiny_robust.json").read_text(encoding="utf-8")))
     second_document = strip_runtime(json.loads((second / "tiny_robust.json").read_text(encoding="utf-8")))
     assert first_document == second_document
+
+
+def test_cli_exports_the_dense_validation(tmp_path, capsys):
+    document = {
+        "name": "tiny_dense",
+        "robot": "ur10e",
+        "seam": {
+            "waypoints_m": [[0.50, 0.0, 0.50], [0.60, 0.0, 0.50]],
+            "torch_axis": [0.0, 0.0, -1.0],
+            "spin_samples": 2,
+        },
+        "search": {
+            "x_m": [0.0, 0.0],
+            "y_m": [0.0, 0.0],
+            "z_m": [0.0, 0.0],
+            "yaw_deg": [0.0, 0.0],
+        },
+        "path": {"max_joint_jump_deg": 40.0, "seeds_per_layer": 1},
+        "validation": {"dense_factor": 2, "max_placements": 1},
+        "run": {"seed": 0, "restarts": 2},
+    }
+    path = tmp_path / "tiny_dense.yaml"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    out = tmp_path / "out"
+
+    assert main([str(path), "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "Dense continuity" in printed
+    assert "not a proof" in printed
+
+    exported = json.loads((out / "tiny_dense.json").read_text(encoding="utf-8"))
+    assert "dense_continuity" in exported["checked"]
+    report = exported["validation"]
+    assert report["dense_factor"] == 2
+    assert report["tested_placements"] == 1
+    assert report["tested_all_feasible_placements"] is True
+    assert report["scope"].startswith("Dense-checked all 1")
+    assert "dense_continuity_for_untested_placements" not in exported["not_checked"]
+    assert report["placements"][0]["dense_waypoints"] > report["placements"][0]["sparse_waypoints"]
+    assert report["placements"][0]["verdict"] in ("pass", "fail")
+
+    with (out / "tiny_dense_dense.csv").open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len(rows) == 1
+    assert rows[0]["dense_factor"] == "2"
+
+
+def test_cli_does_not_claim_a_dense_check_it_did_not_run(tmp_path):
+    document = {
+        "name": "far_dense",
+        "robot": "ur10e",
+        "seam": {
+            "waypoints_m": [[5.0, 0.0, 0.5], [5.1, 0.0, 0.5]],
+            "torch_axis": [0.0, 0.0, -1.0],
+            "spin_samples": 2,
+        },
+        "search": {
+            "x_m": [0.0, 0.0],
+            "y_m": [0.0, 0.0],
+            "z_m": [0.0, 0.0],
+            "yaw_deg": [0.0, 0.0],
+        },
+        "path": {"max_joint_jump_deg": 40.0, "seeds_per_layer": 1},
+        "validation": {"dense_factor": 2, "max_placements": 1},
+        "run": {"seed": 0, "restarts": 1},
+    }
+    path = tmp_path / "far_dense.yaml"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+    out = tmp_path / "out"
+
+    assert main([str(path), "--out", str(out)]) == 0
+
+    exported = json.loads((out / "far_dense.json").read_text(encoding="utf-8"))
+    assert exported["summary"]["feasible"] == 0
+    assert "dense_continuity" in exported["not_checked"]
+    assert "dense_continuity" not in exported["checked"]
+    report = exported["validation"]
+    assert report["tested_placements"] == 0
+    assert report["scope"].startswith("No placement was dense-checked")
 
 
 def test_cli_rejects_a_bad_scenario(tmp_path, capsys):
