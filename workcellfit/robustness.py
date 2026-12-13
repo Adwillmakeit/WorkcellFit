@@ -253,6 +253,8 @@ def run_robustness(
     restarts: int = 3,
     max_joint_jump: float = DEFAULT_MAX_JOINT_JUMP,
     seeds_per_layer: int = 2,
+    collision_checker=None,
+    collision_settings=None,
 ) -> RobustnessReport:
     """Perturb the base and part poses, then run the path check each time."""
     base_pose = np.asarray(base_pose, dtype=float)
@@ -285,6 +287,8 @@ def run_robustness(
             rng=ik_rng,
             max_joint_jump=max_joint_jump,
             seeds_per_layer=seeds_per_layer,
+            collision_checker=collision_checker,
+            collision_settings=collision_settings,
         )
         if result.feasible:
             successes += 1
@@ -313,6 +317,8 @@ def run_robustness_comparison(
     restarts: int = 3,
     max_joint_jump: float = DEFAULT_MAX_JOINT_JUMP,
     seeds_per_layer: int = 2,
+    collision_checker=None,
+    collision_settings=None,
 ) -> PlacementComparison:
     """Run the robustness test on up to ``settings.max_placements`` placements.
 
@@ -334,6 +340,8 @@ def run_robustness_comparison(
             restarts=restarts,
             max_joint_jump=max_joint_jump,
             seeds_per_layer=seeds_per_layer,
+            collision_checker=collision_checker,
+            collision_settings=collision_settings,
         )
         for placement in placements
     )

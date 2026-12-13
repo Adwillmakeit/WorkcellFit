@@ -24,18 +24,20 @@ collisions, work angles, cycle time or safety.
 | Path-continuous IK (layered graph + dynamic programming) | Implemented |
 | Dense continuity re-check and tool-deviation report | Partially implemented |
 | Monte Carlo robustness with a 95% interval | Partially implemented |
-| Collision checking | Blocked |
+| Collision screening (convex hulls, boxes, sampled path) | Implemented, not validated |
 | Work-angle / travel-angle cone | Unimplemented |
 | Reachability map, optimizer, second robot | Unimplemented |
 | FK/IK against an independent oracle | Unverified |
-| Local web viewer | Unverified and frozen |
+| Local web viewer | Partially implemented |
 
 `STATUS.md` gives the state of every feature, with its test and example.
 The five states are defined in `AGENTS.md`.
 
-Collision checking is deferred: PyBullet has no wheel for the development
-machine (see `PROJECT.md` 16.4). Every exported result says that collision is
-not checked.
+Collision screening runs locally without PyBullet: link meshes become convex
+hulls, fixtures are boxes, and GJK gives the distance (see `PROJECT.md` 16.4).
+A path is checked at its waypoints and at sampled joint states between them.
+The result is sampled, not a continuous guarantee. Every export states what
+was and was not checked.
 
 ## Quick start
 
@@ -154,7 +156,7 @@ the path-continuous check.
 
 Limits that matter:
 
-- Collision is not checked, so a "feasible" path can pass through a fixture.
+- Collision is sampled at the stated settings, and the geometry is simplified. A "feasible" path can still pass through a fixture that a sample or a hull misses. A scenario without a `collision` block does not check collision at all.
 - The free spin of the torch is sampled on a finite grid. A missing path means
   "no path at this spin resolution", not "no physical path".
 - IK is numerical (damped least squares with restarts). A failure means no

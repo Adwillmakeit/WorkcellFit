@@ -16,10 +16,20 @@ import sys
 
 import numpy as np
 
+from pathlib import Path
+
+from workcellfit.collision import (
+    CollisionChecker,
+    Obstacle,
+    PathCheckSettings,
+    load_collision_model,
+    make_box,
+)
+from workcellfit.collision.geometry import transform_vertices
 from workcellfit.export import write_results
 from workcellfit.pathik import evaluate_path
 from workcellfit.placement import search_placements
-from workcellfit.robots.catalog import load_robot
+from workcellfit.robots.catalog import DATA_DIR, load_robot
 from workcellfit.robustness import (
     PRELIMINARY_LABEL,
     STATISTICAL_NOTE,
@@ -27,6 +37,7 @@ from workcellfit.robustness import (
     run_robustness_comparison,
 )
 from workcellfit.scenario import ScenarioError, load_scenario
+from workcellfit.transform import transform
 from workcellfit.validation import (
     DENSE_LABEL,
     DENSE_NOTE,
@@ -58,7 +69,21 @@ def _best(results):
     return max(with_quality, key=lambda result: result.min_manipulability)
 
 
-def _robustness(model, scenario, results) -> PlacementComparison:
+def _path_check_settings(scenario):
+    """Sampling settings for the collision checker, or ``None`` when off."""
+    if scenario.collision is None:
+        return None
+    return PathCheckSettings(
+        resolution=scenario.collision.resolution_rad,
+        max_samples=scenario.collision.max_samples,
+        adaptive=scenario.collision.adaptive,
+        min_resolution=scenario.collision.min_resolution_rad,
+        max_refinements=scenario.collision.max_refinements,
+        clearance_threshold=scenario.collision.clearance_threshold_m,
+    )
+
+
+def _robustness(model, scenario, results, collision_checker=None, collision_settings=None) -> PlacementComparison:
     """Run the robustness comparison with the path settings of the scenario."""
     return run_robustness_comparison(
         model,
@@ -71,6 +96,8 @@ def _robustness(model, scenario, results) -> PlacementComparison:
         restarts=scenario.restarts,
         max_joint_jump=np.radians(scenario.path.max_joint_jump_deg),
         seeds_per_layer=scenario.path.seeds_per_layer,
+        collision_checker=collision_checker,
+        collision_settings=collision_settings,
     )
 
 
@@ -123,7 +150,9 @@ def _print_robustness(comparison: PlacementComparison) -> None:
     print("  Collision is not checked.")
 
 
-def _dense_validation(model, scenario, results) -> DenseValidation:
+def _dense_validation(
+    model, scenario, results, collision_checker=None, collision_settings=None
+) -> DenseValidation:
     """Dense-check the placements with the path settings of the scenario."""
     return run_dense_validation(
         model,
@@ -137,6 +166,8 @@ def _dense_validation(model, scenario, results) -> DenseValidation:
         max_joint_jump=np.radians(scenario.path.max_joint_jump_deg),
         seeds_per_layer=scenario.path.seeds_per_layer,
         seed=scenario.seed,
+        collision_checker=collision_checker,
+        collision_settings=collision_settings,
     )
 
 
@@ -210,6 +241,29 @@ def main(argv: list[str] | None = None) -> int:
         if args.restarts is not None:
             scenario = dataclasses.replace(scenario, restarts=args.restarts)
         model = load_robot(scenario.robot, args.robot_dir)
+
+        collision_checker = None
+        if scenario.collision is not None:
+            root = Path(args.robot_dir) if args.robot_dir is not None else DATA_DIR / scenario.robot
+            robot_collision = load_collision_model(model, root)
+            obstacles = []
+            for fixture in scenario.collision.fixtures:
+                box = make_box(fixture.size_m)
+                matrix = transform(fixture.xyz, fixture.rpy_deg)
+                vertices = transform_vertices(box.vertices, matrix)
+                ignore = (
+                    frozenset({"wrist_3_link"}) if fixture.allow_tool_contact else frozenset()
+                )
+                obstacles.append(
+                    Obstacle(name=fixture.name, vertices=vertices, ignore_links=ignore)
+                )
+            collision_checker = CollisionChecker(
+                model=model,
+                robot=robot_collision,
+                obstacles=tuple(obstacles),
+                self_collision=scenario.collision.self_collision,
+            )
+
         if scenario.path is None:
             results = search_placements(
                 model,
@@ -220,6 +274,8 @@ def main(argv: list[str] | None = None) -> int:
                 tcp_offset=scenario.tcp_offset,
                 restarts=scenario.restarts,
                 seed=scenario.seed,
+                collision_checker=collision_checker,
+                collision_settings=_path_check_settings(scenario),
             )
         else:
             rng = np.random.default_rng(scenario.seed)
@@ -235,6 +291,8 @@ def main(argv: list[str] | None = None) -> int:
                     rng=rng,
                     max_joint_jump=np.radians(scenario.path.max_joint_jump_deg),
                     seeds_per_layer=scenario.path.seeds_per_layer,
+                    collision_checker=collision_checker,
+                    collision_settings=_path_check_settings(scenario),
                 )
                 for base_pose in scenario.grid.poses()
             ]
@@ -257,21 +315,46 @@ def main(argv: list[str] | None = None) -> int:
             line += f", min manipulability={best.min_manipulability:.4f}"
         print(line)
     if scenario.path is None:
-        print("Collision and path continuity are not checked.")
+        if scenario.collision is not None:
+            print("Collision is checked. Path continuity is not checked.")
+        else:
+            print("Collision and path continuity are not checked.")
     else:
-        print(
-            "Collision is not checked. Path continuity is checked, and every "
-            "waypoint must connect."
-        )
+        if scenario.collision is not None:
+            print(
+                "Collision is checked between waypoints. Path continuity is "
+                "checked, and every waypoint must connect."
+            )
+        else:
+            print(
+                "Collision is not checked. Path continuity is checked, and every "
+                "waypoint must connect."
+            )
+
+    if scenario.collision is not None:
+        settings = _path_check_settings(scenario)
+        print(f"Collision sampling: {settings.describe()}.")
 
     comparison = None
     if scenario.robustness is not None:
-        comparison = _robustness(model, scenario, results)
+        comparison = _robustness(
+            model,
+            scenario,
+            results,
+            collision_checker=collision_checker,
+            collision_settings=_path_check_settings(scenario),
+        )
         _print_robustness(comparison)
 
     validation = None
     if scenario.validation is not None:
-        validation = _dense_validation(model, scenario, results)
+        validation = _dense_validation(
+            model,
+            scenario,
+            results,
+            collision_checker=collision_checker,
+            collision_settings=_path_check_settings(scenario),
+        )
         _print_dense(validation)
 
     if args.out:

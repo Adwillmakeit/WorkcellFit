@@ -14,8 +14,11 @@ so the page can paint the grid while the search runs::
 
 Limits are the plan's, not the browser's: a placement passes only when every
 waypoint passes (plan 16.3), with the joint-limit margin as the one tuning
-knob exposed. Collisions, path continuity and the work-angle cone are still
-not checked, so "feasible" here means "reachable and inside the joint limits".
+knob exposed. The page may switch collision checking on and describe box
+fixtures; when it does, each candidate carries its colliding pairs and an
+outcome label from :mod:`workcellfit.placement.outcome`, which is the same
+label the JSON and CSV export writes. Path continuity and the work-angle
+cone are still not checked in this layer.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ import json
 import math
 import threading
 import webbrowser
+from dataclasses import dataclass
 from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -31,6 +35,14 @@ from typing import Iterator
 
 import numpy as np
 
+from workcellfit.collision import (
+    CollisionChecker,
+    Obstacle,
+    PathCheckSettings,
+    load_collision_model,
+    make_box,
+)
+from workcellfit.collision.geometry import transform_vertices
 from workcellfit.placement import (
     BaseGrid,
     PlacementCriteria,
@@ -38,6 +50,7 @@ from workcellfit.placement import (
     iter_placements,
     max_reach,
 )
+from workcellfit.placement.outcome import placement_status
 from workcellfit.robots.urdf import parse_urdf
 from workcellfit.robots.xacro import expand
 from workcellfit.tasks import Seam
@@ -47,6 +60,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 ROBOT_DIR = Path(__file__).resolve().parents[2] / "data" / "robots" / "ur10e"
 MAX_CANDIDATES = 400
 MAX_WAYPOINTS = 200
+MAX_FIXTURES = 8
 
 FILE_MAP = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -54,6 +68,69 @@ FILE_MAP = {
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
+
+
+@lru_cache(maxsize=1)
+def ur10e_collision():
+    """Collision shapes for the same chain, loaded once per process."""
+    return load_collision_model(ur10e(), ROBOT_DIR)
+
+
+def _collision_checker(payload: dict):
+    """Build a checker from the page's ``collision`` block, or return ``None``.
+
+    Fixtures are boxes in millimetres, as the rest of the page is. The
+    geometry is simplified on purpose: a real fixture model can be smaller or
+    larger than its box, so a clear result is screening, not proof.
+    """
+    spec = payload.get("collision") or {}
+    if not isinstance(spec, dict):
+        raise ValueError("collision must be an object")
+    if not spec.get("enabled", False):
+        return None
+
+    raw = spec.get("fixtures") or []
+    if not isinstance(raw, list):
+        raise ValueError("collision.fixtures must be a list")
+    if len(raw) > MAX_FIXTURES:
+        raise ValueError(f"at most {MAX_FIXTURES} fixtures are allowed")
+    obstacles = []
+    for index, item in enumerate(raw):
+        where = f"collision.fixtures[{index}]"
+        if not isinstance(item, dict):
+            raise ValueError(f"{where} must be an object")
+        name = item.get("name") or f"fixture-{index + 1}"
+        if not isinstance(name, str) or not name:
+            raise ValueError(f"{where}.name must be a non-empty string")
+        size = _vector(item.get("size", [300.0, 300.0, 100.0]), f"{where}.size") / 1000.0
+        if np.any(size <= 0.0):
+            raise ValueError(f"{where}.size must be positive")
+        xyz = _vector(item.get("xyz", [0.0, 0.0, 0.0]), f"{where}.xyz") / 1000.0
+        rpy = np.radians(_vector(item.get("rpy_deg", [0.0, 0.0, 0.0]), f"{where}.rpy_deg"))
+        allow = item.get("allow_tool_contact", False)
+        if not isinstance(allow, bool):
+            raise ValueError(f"{where}.allow_tool_contact must be true or false")
+        vertices = transform_vertices(
+            make_box((float(size[0]), float(size[1]), float(size[2]))).vertices,
+            transform(tuple(float(v) for v in xyz), tuple(float(v) for v in rpy)),
+        )
+        obstacles.append(
+            Obstacle(
+                name=name,
+                vertices=vertices,
+                ignore_links=frozenset({"wrist_3_link"}) if allow else frozenset(),
+            )
+        )
+
+    self_collision = spec.get("self_collision", True)
+    if not isinstance(self_collision, bool):
+        raise ValueError("collision.self_collision must be true or false")
+    return CollisionChecker(
+        model=ur10e(),
+        robot=ur10e_collision(),
+        obstacles=tuple(obstacles),
+        self_collision=self_collision,
+    )
 
 
 @lru_cache(maxsize=1)
@@ -139,12 +216,45 @@ def _metrics(result) -> dict:
     }
 
 
-def _evaluate_json(result) -> dict:
+def _collision_sampling(payload: dict):
+    """Path-sampling settings for the page, or ``None`` when collision is off."""
+    spec = payload.get("collision") or {}
+    if not isinstance(spec, dict) or not spec.get("enabled", False):
+        return None
+    resolution = _number(
+        spec.get("resolution_rad", 0.10), "collision.resolution_rad"
+    )
+    adaptive = spec.get("adaptive", True)
+    if not isinstance(adaptive, bool):
+        raise ValueError("collision.adaptive must be true or false")
+    try:
+        return PathCheckSettings(resolution=resolution, adaptive=adaptive)
+    except ValueError as exc:
+        raise ValueError(str(exc)) from None
+
+
+def _details(result) -> dict:
     return {
-        **_metrics(result),
+        "status": placement_status(result),
         "required_pass_rate": float(result.required_pass_rate),
+        "collision_checked": bool(getattr(result, "collision_checked", False)),
+        "collisions": list(getattr(result, "collisions", ())),
         "failures": [{"index": f.index, "reason": f.reason} for f in result.failures],
+        "collision_samples": int(getattr(result, "collision_samples", 0)),
+        "collision_refined_samples": int(
+            getattr(result, "collision_refined_samples", 0)
+        ),
+        "min_clearance": (
+            None
+            if getattr(result, "min_clearance", None) is None
+            else float(result.min_clearance)
+        ),
+        "closest_pair": getattr(result, "closest_pair", None),
     }
+
+
+def _evaluate_json(result) -> dict:
+    return {**_metrics(result), **_details(result)}
 
 
 def _candidate_json(result) -> dict:
@@ -154,6 +264,7 @@ def _candidate_json(result) -> dict:
         "y": round(float(pose[1, 3]) * 1000.0, 2),
         "yaw": round(math.degrees(math.atan2(pose[1, 0], pose[0, 0])), 2),
         **_metrics(result),
+        **_details(result),
     }
 
 
@@ -166,11 +277,25 @@ def evaluate(payload: dict) -> dict:
         _base_pose(payload.get("base") or {}),
         criteria=criteria,
         restarts=restarts,
+        collision_checker=_collision_checker(payload),
+        collision_settings=_collision_sampling(payload),
     )
     return _evaluate_json(result)
 
 
-def search_plan(payload: dict) -> tuple[Seam, BaseGrid, PlacementCriteria, int]:
+@dataclass(frozen=True)
+class SearchPlan:
+    """A validated search request: everything the stream needs."""
+
+    seam: Seam
+    grid: BaseGrid
+    criteria: PlacementCriteria
+    restarts: int
+    collision_checker: CollisionChecker | None = None
+    collision_settings: PathCheckSettings | None = None
+
+
+def search_plan(payload: dict) -> SearchPlan:
     """Validate a search request fully, before any bytes are streamed."""
     seam = _seam(payload)
     criteria, restarts = _settings(payload)
@@ -199,16 +324,40 @@ def search_plan(payload: dict) -> tuple[Seam, BaseGrid, PlacementCriteria, int]:
             f"grid has {grid.count} candidates; the limit is {MAX_CANDIDATES}. "
             "Increase the step or narrow the bounds."
         )
-    return seam, grid, criteria, restarts
+    return SearchPlan(
+        seam=seam,
+        grid=grid,
+        criteria=criteria,
+        restarts=restarts,
+        collision_checker=_collision_checker(payload),
+        collision_settings=_collision_sampling(payload),
+    )
 
 
-def search_events(plan) -> Iterator[dict]:
+def search_events(plan: SearchPlan) -> Iterator[dict]:
     """One ``start`` event, one event per candidate, then ``done``."""
-    seam, grid, criteria, restarts = plan
-    yield {"type": "start", "count": grid.count}
+    yield {
+        "type": "start",
+        "count": plan.grid.count,
+        "collision_checked": plan.collision_checker is not None,
+        "collision_sampling": (
+            None
+            if plan.collision_settings is None
+            else plan.collision_settings.describe()
+        ),
+    }
     feasible = 0
     for done, result in enumerate(
-        iter_placements(ur10e(), seam, grid, criteria=criteria, restarts=restarts), 1
+        iter_placements(
+            ur10e(),
+            plan.seam,
+            plan.grid,
+            criteria=plan.criteria,
+            restarts=plan.restarts,
+            collision_checker=plan.collision_checker,
+            collision_settings=plan.collision_settings,
+        ),
+        1,
     ):
         candidate = _candidate_json(result)
         feasible += candidate["feasible"]

@@ -5,7 +5,8 @@ One row per feature. States: **implemented**, **partially implemented**,
 `AGENTS.md`.
 
 "Test" names the test file. "Example" names a scenario or command that shows
-the feature. A limit is stated whenever a feature can be over-read.
+the feature. A limit is stated whenever a feature can be over-read. Measured
+numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 
 ## Implemented
 
@@ -18,7 +19,11 @@ the feature. A limit is stated whenever a feature can be over-read.
 | Numerical inverse kinematics | `kinematics/ik.py` | `test_ik.py` | engine use | damped least squares, not analytic |
 | URDF and XACRO loading | `robots/` | `test_urdf.py`, `test_xacro.py` | every run | one robot only |
 | UR10e model and datasheet check | `robots/catalog.py` | `test_ur10e.py` | every run | DH check uses the same URDF data |
+| Collision screening (convex hulls, boxes) | `collision/` | `test_collision.py` | `collision_seam.yaml` | conservative hulls; simplified boxes; not industrially validated |
+| Sampled path collision, uniform or adaptive | `collision/scene.py` | `test_collision.py` | `collision_seam.yaml`, `scripts/path_collision_demo.py` | sampled, not continuous; `max_samples` can make the step coarser than `resolution` |
+| Shared outcome labels for grid and export | `placement/outcome.py` | `test_collision.py` | grid and JSON/CSV | four labels only; a mixed failure is labelled by the stated reason |
 | Per-waypoint feasibility, joint margin | `placement/feasibility.py` | `test_placement.py` | `straight_seam.yaml` | reach and limits only |
+| Collision on the move between waypoints | `placement/feasibility.py` | `test_collision.py` | page and `collision_seam.yaml` | one collision checker call per solved segment; sampled |
 | Base-pose grid search | `placement/grid.py` | `test_placement.py` | `straight_seam.yaml` | exhaustive grid, no optimizer |
 | Path-continuous IK | `pathik.py` | `test_pathik.py` | `path_seam.yaml` | sampled spin grid |
 | Scenario parsing | `scenario.py` | `test_scenario.py` | `scenarios/*.yaml` | unknown keys are rejected |
@@ -29,9 +34,9 @@ the feature. A limit is stated whenever a feature can be over-read.
 
 | Feature | Module | Test | Example | Limit |
 | --- | --- | --- | --- | --- |
-| Monte Carlo robustness and Wilson interval | `robustness.py` | `test_robustness.py` | `robust_path_seam.yaml`, `robust_compare.yaml` | kinematic only; base and part pose move; no collision; interval is approximate |
+| Monte Carlo robustness and Wilson interval | `robustness.py` | `test_robustness.py` | `robust_path_seam.yaml`, `robust_compare.yaml` | kinematic only; base and part pose move; collision not tested in the examples; interval is approximate |
 | Dense continuity check and tool deviation | `validation.py` | `test_validation.py` | `path_seam.yaml` | a pass is evidence at one spacing, not a proof; capped placements |
-| 3D viewer | `web/` | none | `python -m workcellfit.web` | frozen; one state unverified |
+| Live base grid, cell details, sampling line | `web/` | none | `python -m workcellfit.web` | grid and collision detail observed in a browser (see `BENCHMARKS.md`); state reset after a failed run still untested; only manipulability is an overlay |
 
 ## Unverified
 
@@ -45,13 +50,14 @@ the feature. A limit is stated whenever a feature can be over-read.
 
 | Feature | Notes |
 | --- | --- |
-| Collision checking | blocked, see below |
+| Continuous collision guarantee | all methods are sampled; none has a sweep or interval proof |
 | Work-angle and travel-angle cone | the torch axis is fixed per seam |
 | Reachability map pre-filter | grid search only |
 | Placement optimizer (CMA-ES, PSO) | no optimizer package, none written |
 | Second robot | UR10e only |
-| Failure explanations and suggested fixes | per-point reasons exist, no advice |
-| Benchmark suite (10 to 20 scenarios) | four example scenarios exist |
+| Suggested fixes for a failure | reasons, pairs and sample locations exist; no advice |
+| Clearance and robustness overlays on the grid | the grid colours by outcome and manipulability; clearance is reported per candidate but not painted; robustness is not sent to the page |
+| Larger benchmark suite (10 to 20 scenarios) | five example scenarios and a five-row record exist in `BENCHMARKS.md` |
 | Tolerated-error radius | the interval is reported, not a radius |
 | Cycle time, dynamics, safety | out of scope |
 
@@ -59,7 +65,6 @@ the feature. A limit is stated whenever a feature can be over-read.
 
 | Feature | Reason | Decision |
 | --- | --- | --- |
-| Collision checking | PyBullet has no wheel for the development machine and needs a C++ toolchain | `PROJECT.md` 16.4; no replacement library is approved |
 
 ## Environment used for the numbers in the docs
 

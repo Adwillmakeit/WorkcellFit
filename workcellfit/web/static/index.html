@@ -67,6 +67,27 @@
       </fieldset>
 
       <fieldset>
+        <legend>Collision <span class="unit">box table, mm</span></legend>
+        <label class="check"><input id="colcheck" type="checkbox"> Check collisions</label>
+        <label class="check"><input id="colself" type="checkbox" checked> Include self-collision</label>
+        <div class="row2">
+          <label>Path step (rad)<input id="colres" type="number" value="0.1" min="0.01" max="3.14" step="0.01"></label>
+          <label class="check"><input id="coladaptive" type="checkbox" checked> Refine near obstacles</label>
+        </div>
+        <div class="row3">
+          <label>table x<input id="ftx" type="number" value="550" step="10"></label>
+          <label>y<input id="fty" type="number" value="0" step="10"></label>
+          <label>z<input id="ftz" type="number" value="350" step="10"></label>
+        </div>
+        <div class="row3">
+          <label>width<input id="ftw" type="number" value="300" step="10"></label>
+          <label>depth<input id="ftd" type="number" value="300" step="10"></label>
+          <label>height<input id="fth" type="number" value="100" step="10"></label>
+        </div>
+        <p class="hint">One simplified box fixture. The move between waypoints is also sampled. Robot links are convex hulls, so a clear result is screening, not proof.</p>
+      </fieldset>
+
+      <fieldset>
         <legend>Grid search <span class="unit">base z above</span></legend>
         <div class="row2">
           <label>x from<input id="gx0" type="number" value="600" step="50"></label>
@@ -101,8 +122,9 @@
         <h3>How a base is judged</h3>
         <ul class="method">
           <li><b>All or nothing.</b> A base passes only when every waypoint has an IK solution inside the shrunken joint limits.</li>
-          <li><b>Honest gaps.</b> Collisions, path continuity and the work-angle cone are not checked yet, and the page says so rather than guessing.</li>
+          <li><b>Honest gaps.</b> Collision is checked only when you tick it; path continuity and the work-angle cone are not checked, and the page says so rather than guessing.</li>
           <li><b>Reported, not gated.</b> Reach, joint margin and manipulability are shown; none of them can turn a fail into a pass.</li>
+          <li><b>Select a cell.</b> Click it to read why each yaw failed and which bodies collided.</li>
         </ul>
       </div>
     </section>

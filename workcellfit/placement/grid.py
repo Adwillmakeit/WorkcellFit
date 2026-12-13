@@ -18,6 +18,7 @@ from workcellfit.placement.feasibility import (
     PlacementResult,
     evaluate_targets,
 )
+
 from workcellfit.robots.model import RobotModel
 from workcellfit.tasks.seam import Seam
 from workcellfit.transform import transform
@@ -84,6 +85,8 @@ def iter_placements(
     restarts: int = 3,
     seed: int = 0,
     stop_at_first_failure: bool = True,
+    collision_checker=None,
+    collision_settings=None,
 ) -> Iterator[PlacementResult]:
     """Yield one result per grid pose, in grid order, as each one finishes.
 
@@ -102,6 +105,8 @@ def iter_placements(
             restarts=restarts,
             rng=rng,
             stop_at_first_failure=stop_at_first_failure,
+            collision_checker=collision_checker,
+            collision_settings=collision_settings,
         )
 
 
@@ -116,6 +121,8 @@ def search_placements(
     restarts: int = 3,
     seed: int = 0,
     stop_at_first_failure: bool = True,
+    collision_checker=None,
+    collision_settings=None,
 ) -> list[PlacementResult]:
     """Evaluate every grid pose and return one result per candidate.
 
@@ -133,5 +140,7 @@ def search_placements(
             restarts=restarts,
             seed=seed,
             stop_at_first_failure=stop_at_first_failure,
+            collision_checker=collision_checker,
+            collision_settings=collision_settings,
         )
     )

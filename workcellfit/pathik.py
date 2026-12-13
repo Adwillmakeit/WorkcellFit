@@ -26,7 +26,9 @@ finite grid, so the solver can miss a configuration between two frames. A
 failure therefore means "no path at this spin resolution", not "no physical
 path" (PROJECT.md 16.9).
 
-Collision is still not part of this check (PROJECT.md 16.4).
+Collision is checked when a checker is supplied, at the waypoints and at
+sampled states between them. That check is sampled, not continuous
+(PROJECT.md 16.4).
 """
 
 from __future__ import annotations
@@ -35,10 +37,12 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from workcellfit.collision.scene import PathCheckSettings
 from workcellfit.kinematics.fk import forward_kinematics
 from workcellfit.kinematics.ik import inverse_kinematics
 from workcellfit.kinematics.jacobian import jacobian_from_state
 from workcellfit.kinematics.manipulability import yoshikawa
+
 from workcellfit.placement.feasibility import (
     DISCONTINUOUS,
     JOINT_LIMIT,
@@ -78,9 +82,18 @@ class PathResult:
     min_manipulability: float | None
     required_pass_rate: float = 1.0
     continuous: bool = False
+    collision_checked: bool = False
+    collisions: tuple[str, ...] = ()
+    collision_settings: PathCheckSettings | None = None
+    collision_samples: int = 0
+    collision_refined_samples: int = 0
+    min_clearance: float | None = None
+    closest_pair: str | None = None
 
     @property
     def feasible(self) -> bool:
+        if self.collision_checked and self.collisions:
+            return False
         return (
             self.continuous
             and self.pass_rate >= self.required_pass_rate - 1e-12
@@ -130,7 +143,8 @@ def _layer(
     restarts: int,
     rng: np.random.Generator,
     wrap: np.ndarray,
-) -> tuple[list[np.ndarray], bool]:
+    collision_checker=None,
+) -> tuple[list[np.ndarray], bool, bool, list[str]]:
     """Distinct valid solutions found at one waypoint, and whether some missed the margin.
 
     This is not every solution of the waypoint: each call makes at most one IK
@@ -139,6 +153,8 @@ def _layer(
     """
     found: list[np.ndarray] = []
     limited = False
+    collision_limited = False
+    collisions: list[str] = []
     for frame in frames:
         for seed in [None, *seeds]:
             result = inverse_kinematics(
@@ -152,11 +168,17 @@ def _layer(
             )
             if not result.success:
                 continue
-            if model.within_limits(result.q, criteria.joint_limit_margin):
-                _add_unique(found, result.q, wrap)
-            else:
+            if not model.within_limits(result.q, criteria.joint_limit_margin):
                 limited = True
-    return found, limited
+                continue
+            if collision_checker is not None:
+                state_collisions = collision_checker.check_q(result.q, tcp_offset)
+                if state_collisions:
+                    collision_limited = True
+                    collisions.extend(state_collisions)
+                    continue
+            _add_unique(found, result.q, wrap)
+    return found, limited, collision_limited, collisions
 
 
 def _advance(
@@ -223,6 +245,8 @@ def solve_path(
     rng: np.random.Generator | None = None,
     max_joint_jump: float = DEFAULT_MAX_JOINT_JUMP,
     seeds_per_layer: int = 2,
+    collision_checker=None,
+    collision_settings: PathCheckSettings | None = None,
 ) -> PathResult:
     """Find the cheapest continuous chain of IK solutions through ``targets``.
 
@@ -251,6 +275,9 @@ def solve_path(
     into_base = invert(base_pose)
     wrap = continuous_mask(model)
 
+    collision_checked = collision_checker is not None
+    early_collisions: list[str] = []
+
     layers: list[list[np.ndarray]] = []
     costs: list[np.ndarray] = []
     parents: list[np.ndarray] = []
@@ -264,7 +291,7 @@ def solve_path(
             seeds = [
                 layers[-1][int(position)] for position in ordered[: max(0, int(seeds_per_layer))]
             ]
-        solutions, limited = _layer(
+        solutions, limited, collision_limited, layer_collisions = _layer(
             model,
             into_base @ frames,
             seeds,
@@ -273,18 +300,26 @@ def solve_path(
             restarts=restarts,
             rng=rng,
             wrap=wrap,
+            collision_checker=collision_checker,
         )
+        early_collisions.extend(layer_collisions)
         if not solutions:
+            if collision_limited and not limited:
+                reason = "collision"
+            else:
+                reason = JOINT_LIMIT if limited else ("collision" if collision_limited else UNREACHABLE)
             return PathResult(
                 base_pose=base_pose,
                 pass_rate=index / len(targets),
-                failures=(WaypointFailure(index, JOINT_LIMIT if limited else UNREACHABLE),),
+                failures=(WaypointFailure(index, reason),),
                 q_path=None,
                 max_joint_step=None,
                 reach_margin=None,
                 joint_margin=None,
                 min_manipulability=None,
                 required_pass_rate=criteria.required_waypoint_pass_rate,
+                collision_checked=collision_checked,
+                collisions=tuple(dict.fromkeys(early_collisions)),
             )
         layers.append(solutions)
 
@@ -311,6 +346,8 @@ def solve_path(
                 joint_margin=None,
                 min_manipulability=None,
                 required_pass_rate=criteria.required_waypoint_pass_rate,
+                collision_checked=collision_checked,
+                collisions=tuple(dict.fromkeys(early_collisions)),
             )
         layer_costs, parent = step
         costs.append(layer_costs)
@@ -331,6 +368,21 @@ def solve_path(
     reach_margin, limit_margin, manipulability, max_step = _reached_metrics(
         model, q_path, tcp_offset
     )
+    collision_report = None
+    if collision_checked and collision_checker is not None:
+        states = [forward_kinematics(model, q, tcp_offset) for q in q_path]
+        # q_path lets the checker sample between the waypoints too, so a
+        # collision in the middle of a move is not missed. The report also
+        # says how many states were checked and how close they came.
+        collision_report = collision_checker.check_path_report(
+            states,
+            q_path=q_path,
+            tcp_offset=tcp_offset,
+            settings=collision_settings,
+        )
+        path_collisions = collision_report.labels
+    else:
+        path_collisions = []
     return PathResult(
         base_pose=base_pose,
         pass_rate=1.0,
@@ -342,6 +394,21 @@ def solve_path(
         min_manipulability=manipulability,
         required_pass_rate=criteria.required_waypoint_pass_rate,
         continuous=True,
+        collision_checked=collision_checked,
+        collisions=tuple(dict.fromkeys(path_collisions)),
+        collision_settings=collision_settings,
+        collision_samples=(
+            0 if collision_report is None else collision_report.samples_checked
+        ),
+        collision_refined_samples=(
+            0 if collision_report is None else collision_report.refined_samples
+        ),
+        min_clearance=(
+            None if collision_report is None else collision_report.min_clearance
+        ),
+        closest_pair=(
+            None if collision_report is None else collision_report.closest_pair
+        ),
     )
 
 
@@ -357,6 +424,8 @@ def evaluate_path(
     rng: np.random.Generator | None = None,
     max_joint_jump: float = DEFAULT_MAX_JOINT_JUMP,
     seeds_per_layer: int = 2,
+    collision_checker=None,
+    collision_settings: PathCheckSettings | None = None,
 ) -> PathResult:
     """Run the path-continuous check for one base pose and one seam."""
     return solve_path(
@@ -369,4 +438,6 @@ def evaluate_path(
         rng=rng,
         max_joint_jump=max_joint_jump,
         seeds_per_layer=seeds_per_layer,
+        collision_checker=collision_checker,
+        collision_settings=collision_settings,
     )

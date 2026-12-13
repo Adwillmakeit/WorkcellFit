@@ -11,11 +11,12 @@ cells. For one fixed robot, it searches base poses and checks whether a whole
 seam is reachable in one continuous motion. It reports the quality of each
 placement and how the placement survives base and part position error.
 
-It is not a simulator, a safety tool or a production planner. Collision is not
-checked. State this limit in code, output and documentation.
+It is not a simulator, a safety tool or a production planner. Collision
+screening exists, but it uses conservative convex hulls and simplified box
+fixtures. State this limit in code, output and documentation.
 
 **Effort split:** about 80% engine and validation, about 20% visualization.
-The web layer is frozen. Do not add UI features or redesign it.
+The web layer stays thin. Extend the existing grid; do not redesign the page.
 
 ## Commands
 
@@ -37,8 +38,9 @@ python scripts/check.py
 runs the tests and parses every scenario. Use it before a commit. Add
 `--robot-dir` to the CLI to point at a different robot description.
 
-The viewer is `python -m workcellfit.web`. It is frozen. Do not change it
-without a decision in `PROJECT.md` section 16.
+The viewer is `python -m workcellfit.web`. It shows the grid and the outcome
+labels from `placement/outcome.py`. Do not redesign it without a decision in
+`PROJECT.md` section 16.
 
 ## Repository map
 
@@ -50,17 +52,19 @@ workcellfit/
                       kinematics, manipulability
   tasks/              seam representation and free-spin frame sampling
   placement/          per-waypoint feasibility, joint margin, base grid search
+  collision/          convex hulls, GJK, box obstacles, sampled path checks
   pathik.py           path-continuous IK: layered graph and dynamic programming
   validation.py       dense re-check of a placement, tool-deviation report
   robustness.py       Monte Carlo pose perturbation, Wilson interval
   scenario.py         YAML scenario parsing and validation
   cli.py              command line and summary output
   export.py           JSON and CSV result documents
-  web/                frozen local viewer (no new features)
+  web/                local viewer: live base grid and per-cell details
 data/robots/          pinned UR10e description; provenance in SOURCES.md
 scenarios/            reproducible example scenarios
 scripts/              measurement and check scripts
 tests/                pytest suite, synthetic arms plus the UR10e
+BENCHMARKS.md         measured runs, settings, runtimes and manual browser rows
 ```
 
 ## Data flow
@@ -88,13 +92,17 @@ Present and tested:
 - UR10e kinematic chain from the pinned ROS-Industrial description.
 - Per-waypoint feasibility with a joint-limit margin.
 - Path-continuous IK with a joint-jump limit.
+- Collision screening with convex hulls and box obstacles.
+- Sampled path collision between waypoints, with a configurable joint step
+  and adaptive refinement near low clearance.
 - Sampled dense continuity check and tool deviation from the chord.
 - Preliminary kinematic robustness and a 95% Wilson interval.
 - YAML scenarios, JSON and CSV export, CLI.
 
 Not present:
 
-- Collision checking (blocked: no PyBullet wheel, no C++ toolchain).
+- Collision results are sampled, not continuous. Convex hulls and box
+  fixtures are simplified; the method is not industrially validated.
 - Work-angle and travel-angle cones; the torch axis is fixed.
 - Reachability map, optimizer, second robot, failure explanations,
   benchmark suite, cycle time.
@@ -150,7 +158,11 @@ feature.
 
 ## Known limitations
 
-- Collision is not checked, so a feasible path can pass through a fixture.
+- Collision is screened with conservative convex hulls; a feasible path can still pass through a fixture that the hulls miss.
+- Path collision samples use a configurable step (default 0.10 rad). Adaptive
+  refinement can reach 0.01 rad near obstacles, but a thin obstacle can still
+  sit between two samples. `max_samples` can make the step coarser than the
+  wanted resolution on a long move.
 - The free spin of the torch is sampled on a finite grid. A missing path is
   "no path at this spin resolution".
 - IK is numerical. A failure means no solution was found.
@@ -160,7 +172,8 @@ feature.
 - FK/IK are not yet cross-checked against a third-party implementation.
 - Only the UR10e is supported. The URDF is community data, cross-checked
   against the datasheet.
-- The web page has one unverified state: reset after a failed run.
+- The web page has two unverified states: reset after a failed run, and the
+  extended grid (outcome colours, cell selection, metric overlay) in a browser.
 
 ## Dependencies
 

@@ -13,9 +13,23 @@ from workcellfit.placement.feasibility import (
     max_reach,
 )
 from workcellfit.placement.grid import BaseGrid, iter_placements, search_placements
+from workcellfit.placement.outcome import (
+    COLLISION_FAILURE,
+    FEASIBLE,
+    KINEMATIC_FAILURE,
+    UNEVALUATED,
+    cell_status,
+    placement_status,
+)
 
 __all__ = [
     "BaseGrid",
+    "COLLISION_FAILURE",
+    "FEASIBLE",
+    "KINEMATIC_FAILURE",
+    "UNEVALUATED",
+    "cell_status",
+    "placement_status",
     "DISCONTINUOUS",
     "JOINT_LIMIT",
     "UNREACHABLE",

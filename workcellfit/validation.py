@@ -209,6 +209,8 @@ def check_dense(
     max_joint_jump: float = DEFAULT_MAX_JOINT_JUMP,
     seeds_per_layer: int = 2,
     seed: int = 0,
+    collision_checker=None,
+    collision_settings=None,
 ) -> DenseResult:
     """Re-check one base pose on a denser seam, then measure tool deviation."""
     if max_tool_deviation_m is not None and not max_tool_deviation_m > 0.0:
@@ -230,6 +232,8 @@ def check_dense(
         max_joint_jump=max_joint_jump,
         seeds_per_layer=seeds_per_layer,
         rng=np.random.default_rng(seed),
+        collision_checker=collision_checker,
+        collision_settings=collision_settings,
     )
     if not path.feasible or path.q_path is None:
         result = DenseResult(
@@ -287,6 +291,8 @@ def run_dense_validation(
     max_joint_jump: float = DEFAULT_MAX_JOINT_JUMP,
     seeds_per_layer: int = 2,
     seed: int = 0,
+    collision_checker=None,
+    collision_settings=None,
 ) -> DenseValidation:
     """Dense-check up to ``settings.max_placements`` feasible placements.
 
@@ -308,6 +314,8 @@ def run_dense_validation(
             max_joint_jump=max_joint_jump,
             seeds_per_layer=seeds_per_layer,
             seed=seed,
+            collision_checker=collision_checker,
+            collision_settings=collision_settings,
         )
         for placement in placements
     )

@@ -38,6 +38,7 @@ TOP_LEVEL = (
     "robustness",
     "validation",
     "run",
+    "collision",
 )
 NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 
@@ -140,6 +141,50 @@ class PathSettings:
 
 
 @dataclass(frozen=True)
+class CollisionFixture:
+    """One box-shaped obstacle for collision checking (simplified geometry)."""
+
+    name: str
+    size_m: tuple[float, float, float]
+    xyz: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    rpy_deg: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    allow_tool_contact: bool = False
+
+
+@dataclass(frozen=True)
+class CollisionSettings:
+    """Collision-checking settings for one scenario.
+
+    The sampling values are those of
+    :class:`workcellfit.collision.scene.PathCheckSettings`. They are repeated
+    here so the loader does not import the collision package.
+    """
+
+    self_collision: bool = True
+    fixtures: tuple[CollisionFixture, ...] = ()
+    resolution_rad: float = 0.10
+    adaptive: bool = True
+    min_resolution_rad: float = 0.01
+    max_samples: int = 20
+    max_refinements: int = 4
+    clearance_threshold_m: float = 0.02
+
+    def __post_init__(self) -> None:
+        if not 0.0 < self.resolution_rad <= math.pi:
+            raise ValueError("collision.resolution_rad must be in (0, pi]")
+        if not 0.0 < self.min_resolution_rad <= self.resolution_rad:
+            raise ValueError(
+                "collision.min_resolution_rad must be in (0, resolution_rad]"
+            )
+        if not 1 <= self.max_samples <= 200:
+            raise ValueError("collision.max_samples must be between 1 and 200")
+        if not 0 <= self.max_refinements <= 8:
+            raise ValueError("collision.max_refinements must be between 0 and 8")
+        if not 0.0 <= self.clearance_threshold_m <= 1.0:
+            raise ValueError("collision.clearance_threshold_m must be in [0, 1]")
+
+
+@dataclass(frozen=True)
 class Scenario:
     """One search, ready to run."""
 
@@ -155,6 +200,7 @@ class Scenario:
     path: PathSettings | None = None
     robustness: RobustnessSettings | None = None
     validation: ValidationSettings | None = None
+    collision: CollisionSettings | None = None
 
 
 def parse_scenario(document: Any) -> Scenario:
@@ -271,6 +317,10 @@ def _build(scenario: dict) -> Scenario:
             )
         validation = _validation_settings(scenario["validation"])
 
+    collision = None
+    if "collision" in scenario:
+        collision = _collision_settings(scenario["collision"])
+
     return Scenario(
         name=name,
         robot=robot,
@@ -284,6 +334,7 @@ def _build(scenario: dict) -> Scenario:
         path=path,
         robustness=robustness,
         validation=validation,
+        collision=collision,
     )
 
 
@@ -365,6 +416,94 @@ def _validation_settings(value: Any) -> ValidationSettings:
                 None
                 if deviation is None
                 else _number(deviation, "validation.max_tool_deviation_m")
+            ),
+        )
+    except ValueError as exc:
+        raise ScenarioError(str(exc)) from None
+
+
+def _collision_settings(value: Any) -> CollisionSettings:
+    spec = _mapping(
+        value,
+        "collision",
+        optional=(
+            "self_collision",
+            "fixtures",
+            "resolution_rad",
+            "adaptive",
+            "min_resolution_rad",
+            "max_samples",
+            "max_refinements",
+            "clearance_threshold_m",
+        ),
+    )
+    self_collision = True
+    if "self_collision" in spec:
+        if not isinstance(spec["self_collision"], bool):
+            raise ScenarioError("collision.self_collision must be true or false")
+        self_collision = bool(spec["self_collision"])
+    fixtures: list[CollisionFixture] = []
+    if "fixtures" in spec:
+        raw = spec["fixtures"]
+        if not isinstance(raw, (list, tuple)):
+            raise ScenarioError("collision.fixtures must be a list")
+        for index, item in enumerate(raw):
+            where = f"collision.fixtures[{index}]"
+            f_spec = _mapping(
+                item,
+                where,
+                required=("name", "size_m"),
+                optional=("xyz", "rpy_deg", "allow_tool_contact"),
+            )
+            name = f_spec["name"]
+            if not isinstance(name, str) or not name:
+                raise ScenarioError(f"{where}.name must be a non-empty string")
+            size = _vector(f_spec["size_m"], f"{where}.size_m")
+            if np.any(size <= 0):
+                raise ScenarioError(f"{where}.size_m must be positive")
+            xyz = _vector(f_spec.get("xyz", [0.0, 0.0, 0.0]), f"{where}.xyz")
+            rpy = np.radians(
+                _vector(f_spec.get("rpy_deg", [0.0, 0.0, 0.0]), f"{where}.rpy_deg")
+            )
+            allow = f_spec.get("allow_tool_contact", False)
+            if not isinstance(allow, bool):
+                raise ScenarioError(f"{where}.allow_tool_contact must be true or false")
+            fixtures.append(
+                CollisionFixture(
+                    name=name,
+                    size_m=(float(size[0]), float(size[1]), float(size[2])),
+                    xyz=(float(xyz[0]), float(xyz[1]), float(xyz[2])),
+                    rpy_deg=(float(rpy[0]), float(rpy[1]), float(rpy[2])),
+                    allow_tool_contact=bool(allow),
+                )
+            )
+    adaptive = spec.get("adaptive", True)
+    if not isinstance(adaptive, bool):
+        raise ScenarioError("collision.adaptive must be true or false")
+    try:
+        return CollisionSettings(
+            self_collision=self_collision,
+            fixtures=tuple(fixtures),
+            resolution_rad=_number(
+                spec.get("resolution_rad", 0.10), "collision.resolution_rad"
+            ),
+            adaptive=adaptive,
+            min_resolution_rad=_number(
+                spec.get("min_resolution_rad", 0.01),
+                "collision.min_resolution_rad",
+            ),
+            max_samples=_integer(
+                spec.get("max_samples", 20), "collision.max_samples", 1, 200
+            ),
+            max_refinements=_integer(
+                spec.get("max_refinements", 4),
+                "collision.max_refinements",
+                0,
+                8,
+            ),
+            clearance_threshold_m=_number(
+                spec.get("clearance_threshold_m", 0.02),
+                "collision.clearance_threshold_m",
             ),
         )
     except ValueError as exc:

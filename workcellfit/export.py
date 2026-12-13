@@ -17,6 +17,7 @@ import math
 from pathlib import Path
 
 from workcellfit.placement import PlacementResult
+from workcellfit.placement.outcome import placement_status
 from workcellfit.robustness import (
     PRELIMINARY_LABEL,
     STATISTICAL_NOTE,
@@ -32,6 +33,7 @@ CSV_FIELDS = (
     "z_m",
     "yaw_deg",
     "feasible",
+    "status",
     "pass_rate",
     "required_pass_rate",
     "reach_fraction",
@@ -39,6 +41,11 @@ CSV_FIELDS = (
     "min_manipulability",
     "max_joint_step_deg",
     "failures",
+    "collisions",
+    "collision_samples",
+    "collision_refined_samples",
+    "min_clearance_m",
+    "closest_pair",
 )
 
 ROBUSTNESS_CSV_FIELDS = (
@@ -105,6 +112,9 @@ def result_records(results: list[PlacementResult]) -> list[dict]:
                 "index": index,
                 **_pose(result.base_pose),
                 "feasible": bool(result.feasible),
+                # The same label the web grid paints, so the export and the
+                # page cannot disagree about a candidate.
+                "status": placement_status(result),
                 "pass_rate": float(result.pass_rate),
                 "required_pass_rate": float(result.required_pass_rate),
                 "reach_fraction": (
@@ -122,6 +132,17 @@ def result_records(results: list[PlacementResult]) -> list[dict]:
                     else round(float(result.max_joint_step) * 180.0 / math.pi, 4)
                 ),
                 "failures": [{"index": item.index, "reason": item.reason} for item in result.failures],
+                "collisions": list(result.collisions),
+                "collision_samples": int(getattr(result, "collision_samples", 0)),
+                "collision_refined_samples": int(
+                    getattr(result, "collision_refined_samples", 0)
+                ),
+                "min_clearance_m": (
+                    None
+                    if getattr(result, "min_clearance", None) is None
+                    else round(float(result.min_clearance), 6)
+                ),
+                "closest_pair": getattr(result, "closest_pair", None),
             }
         )
     return records
@@ -264,10 +285,16 @@ def results_document(
 ) -> dict:
     """The full JSON export: what was asked, what was found, what was not checked."""
     records = result_records(results)
-    checked = ["reach", "joint_limits"] + (
-        ["path_continuity"] if scenario.path is not None else []
-    )
-    not_checked = ["collision", "work_angle_cone"]
+    checked = ["reach", "joint_limits"]
+    not_checked: list[str] = []
+    if scenario.collision is not None:
+        checked.append("collision")
+        not_checked.append("continuous_collision_guarantee")
+    else:
+        not_checked.append("collision")
+    not_checked.append("work_angle_cone")
+    if scenario.path is not None:
+        checked.append("path_continuity")
     if comparison is not None:
         checked.append("preliminary_robustness")
         not_checked.append("statistical_guarantee")
@@ -301,6 +328,19 @@ def results_document(
         },
         "results": records,
     }
+    if scenario.collision is not None:
+        document["collision_sampling"] = {
+            "resolution_rad": scenario.collision.resolution_rad,
+            "adaptive": scenario.collision.adaptive,
+            "min_resolution_rad": scenario.collision.min_resolution_rad,
+            "max_samples": scenario.collision.max_samples,
+            "max_refinements": scenario.collision.max_refinements,
+            "clearance_threshold_m": scenario.collision.clearance_threshold_m,
+            "note": (
+                "Sampled, not continuous. A thin obstacle can still sit between "
+                "two checked states."
+            ),
+        }
     if comparison is not None:
         document["robustness"] = robustness_document(comparison)
     if validation is not None:
@@ -316,7 +356,11 @@ def _csv_value(value) -> str:
     if isinstance(value, dict):
         return ";".join(f"{key}:{value[key]}" for key in sorted(value))
     if isinstance(value, list):
-        return ";".join(f"{item['index']}:{item['reason']}" for item in value)
+        if value and isinstance(value[0], str):
+            return ";".join(value)
+        if value and isinstance(value[0], dict) and "index" in value[0]:
+            return ";".join(f"{item['index']}:{item['reason']}" for item in value)
+        return ";".join(str(item) for item in value)
     return str(value)
 
 

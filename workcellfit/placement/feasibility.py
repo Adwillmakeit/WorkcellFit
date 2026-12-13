@@ -5,14 +5,14 @@ inverse-kinematics solution whose joints sit inside the shrunk limits. A
 placement is feasible when the fraction of passing waypoints reaches the
 configured rate -- 100% by default (plan 16.3).
 
-What this module does *not* check yet: collisions and continuity between
-waypoints. Collision checking is not implemented (PyBullet is an optional
-extra and is not installed; see PROJECT.md 16.5), and path continuity is the
-`pathik` stage. A reported failure therefore means "no
-solution was found among the sampled frames and restarts", which is the
-conservative direction: it can miss a placement, never invent one. Metrics are
-computed only from solutions actually found, and manipulability is reported
-without ever gating feasibility.
+Collision is checked when a checker is supplied. Each solved waypoint is
+checked, and the move from the previous waypoint is sampled too, so a clear
+waypoint can fail on the segment before it (PROJECT.md 16.4). Path continuity
+is the `pathik` stage, which has its own collision check. A reported failure
+therefore means "no solution was found among the sampled frames and
+restarts", which is the conservative direction: it can miss a placement,
+never invent one. Metrics are computed only from solutions actually found,
+and manipulability is reported without ever gating feasibility.
 """
 
 from __future__ import annotations
@@ -26,9 +26,14 @@ from workcellfit.kinematics.fk import forward_kinematics
 from workcellfit.kinematics.ik import inverse_kinematics
 from workcellfit.kinematics.jacobian import jacobian_from_state
 from workcellfit.kinematics.manipulability import yoshikawa
+from typing import TYPE_CHECKING
+
 from workcellfit.robots.model import RobotModel
 from workcellfit.tasks.seam import Seam
 from workcellfit.transform import invert
+
+if TYPE_CHECKING:
+    from workcellfit.collision.scene import CollisionChecker, PathCheckSettings
 
 UNREACHABLE = "unreachable"
 JOINT_LIMIT = "joint_limit"
@@ -78,9 +83,18 @@ class PlacementResult:
     joint_margin: float | None
     min_manipulability: float | None
     required_pass_rate: float = 1.0
+    collision_checked: bool = False
+    collisions: tuple[str, ...] = ()
+    collision_settings: "PathCheckSettings | None" = None
+    collision_samples: int = 0
+    collision_refined_samples: int = 0
+    min_clearance: float | None = None
+    closest_pair: str | None = None
 
     @property
     def feasible(self) -> bool:
+        if self.collision_checked and self.collisions:
+            return False
         return self.pass_rate >= self.required_pass_rate - 1e-12
 
 
@@ -128,6 +142,8 @@ def evaluate_targets(
     restarts: int = 3,
     rng: np.random.Generator | None = None,
     stop_at_first_failure: bool = True,
+    collision_checker: "CollisionChecker | None" = None,
+    collision_settings: "PathCheckSettings | None" = None,
 ) -> PlacementResult:
     """Check one base pose against precomputed world-frame targets.
 
@@ -135,6 +151,10 @@ def evaluate_targets(
     :meth:`Seam.frames`. Each waypoint succeeds on its first frame with an IK
     solution inside the limit margin; the next waypoint is seeded from that
     solution, which both speeds the search and favours continuity.
+
+    With a collision checker, the move between two solved waypoints is
+    sampled too. A clear waypoint can still fail because the arm hits
+    something between it and the previous waypoint.
     """
     targets = np.asarray(targets, dtype=float)
     if targets.ndim != 4 or targets.shape[2:] != (4, 4):
@@ -149,10 +169,18 @@ def evaluate_targets(
     into_base = invert(base_pose)
     margin = criteria.joint_limit_margin
 
+    collision_checked = collision_checker is not None
+    collisions_all: list[str] = []
+    collision_samples = 0
+    collision_refined = 0
+    min_clearance: float | None = None
+    closest_pair: str | None = None
+
     solutions: list[np.ndarray | None] = [None] * len(targets)
     failures: list[WaypointFailure] = []
     passed = 0
     seed = None
+    previous_q: np.ndarray | None = None
 
     for index, frames in enumerate(targets):
         reason = UNREACHABLE
@@ -177,8 +205,43 @@ def evaluate_targets(
             if stop_at_first_failure:
                 break
             continue
+        if collision_checker is not None:
+            state_collisions = collision_checker.check_q(found, tcp_offset)
+            if state_collisions:
+                collisions_all.extend(state_collisions)
+                failures.append(WaypointFailure(index, "collision"))
+                if stop_at_first_failure:
+                    break
+                continue
+            if previous_q is not None:
+                # The move from the previous waypoint is part of the path, so
+                # a collision in the middle of it fails this placement.
+                report = collision_checker.check_path_report(
+                    [
+                        forward_kinematics(model, previous_q, tcp_offset),
+                        forward_kinematics(model, found, tcp_offset),
+                    ],
+                    q_path=[previous_q, found],
+                    tcp_offset=tcp_offset,
+                    settings=collision_settings,
+                    segment_offset=max(0, index - 1),
+                )
+                collision_samples += report.samples_checked
+                collision_refined += report.refined_samples
+                if report.min_clearance is not None and (
+                    min_clearance is None or report.min_clearance < min_clearance
+                ):
+                    min_clearance = report.min_clearance
+                    closest_pair = report.closest_pair
+                if report.collisions:
+                    collisions_all.extend(report.labels)
+                    failures.append(WaypointFailure(index, "collision"))
+                    if stop_at_first_failure:
+                        break
+                    continue
         solutions[index] = found
         seed = found
+        previous_q = found
         passed += 1
 
     reach = max_reach(model)
@@ -207,6 +270,13 @@ def evaluate_targets(
         joint_margin=limit_margin,
         min_manipulability=manipulability,
         required_pass_rate=criteria.required_waypoint_pass_rate,
+        collision_checked=collision_checked,
+        collisions=tuple(dict.fromkeys(collisions_all)),
+        collision_settings=collision_settings,
+        collision_samples=collision_samples,
+        collision_refined_samples=collision_refined,
+        min_clearance=min_clearance,
+        closest_pair=closest_pair,
     )
 
 
@@ -221,6 +291,8 @@ def evaluate_placement(
     restarts: int = 3,
     rng: np.random.Generator | None = None,
     stop_at_first_failure: bool = True,
+    collision_checker=None,
+    collision_settings=None,
 ) -> PlacementResult:
     """Check one base pose against a seam placed by ``part_pose``."""
     return evaluate_targets(
@@ -232,4 +304,6 @@ def evaluate_placement(
         restarts=restarts,
         rng=rng,
         stop_at_first_failure=stop_at_first_failure,
+        collision_checker=collision_checker,
+        collision_settings=collision_settings,
     )

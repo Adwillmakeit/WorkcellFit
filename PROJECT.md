@@ -110,7 +110,7 @@ The project exercises skills that transfer across robotics, automation, and soft
 The table below is the target design, not a list of what exists today.
 `STATUS.md` is the authoritative feature table. The code has `robots`,
 `kinematics`, `tasks`, `pathik`, `placement`, `robustness`, `validation`,
-`scenario`, `cli`, `export` and `web`. The modules `reachability`, `collision`,
+`scenario`, `cli`, `export`, `collision` and `web`. The modules `reachability`,
 `scoring`, `explain` and `io` are not built.
 
 | Module | Responsibility |
@@ -120,7 +120,7 @@ The table below is the target design, not a list of what exists today.
 | `reachability` | Voxelized capability map per robot; forward and inverse queries; cached to disk |
 | `tasks` | Seam representation, tolerance cones, free-spin sampling |
 | `pathik` | Path-continuous IK (layered graph and dynamic programming) |
-| `collision` | PyBullet wrapper; robot-versus-environment, tool-versus-part and self-collision checks, reporting clearance distances |
+| `collision` | Own GJK over convex hulls and box obstacles; robot-versus-environment, tool-versus-part and self-collision checks; sampled path checks and clearance |
 | `placement` | Candidate generation, filtering, grid search, optimizer wrappers |
 | `robustness` | Perturbation sampling and feasibility-probability estimation |
 | `scoring` | Metrics, Pareto filtering, ranking |
@@ -143,7 +143,7 @@ The table below is the target design, not a list of what exists today.
 - **Kinematics:** forward kinematics, the geometric Jacobian, and inverse kinematics are implemented in this repository on top of NumPy and SciPy. No kinematics library is a runtime dependency; owning the numerics is a learning goal and a correctness goal, since we validate it ourselves.
 - **IK numerics:** analytic solutions where the arm allows them (Pieper for a 6R arm with a spherical wrist), damped least squares with multiple restarts as the general fallback, all written here. SciPy supplies linear algebra and least-squares building blocks, not the solver policy.
 - **Test oracle:** `roboticstoolbox-python` is used inside tests only, to cross-check our FK and IK against an independent implementation. It is a test-only extra and must never be imported by engine modules.
-- **Collision:** PyBullet for robot-versus-environment, tool-versus-part, and self-collision checks, reporting clearance as a distance. PyBullet is an optional extra and is not installed; collision checking is not implemented (Section 16.4). If it will not install on the target machine, stop and report it; only then consider `python-fcl` or `trimesh`, and record the change in Section 16.
+- **Collision:** implemented in this repository without PyBullet (Section 16.4). Link meshes become convex hulls and fixtures are boxes; GJK gives the distance. PyBullet remains an optional extra and is not installed, so it is not used.
 - **Optimization:** written here as well — the exhaustive grid baseline first, then CMA-ES or particle swarm implemented in-repository and compared against it on evaluation count. No optimizer package is pulled in for this.
 - **Data:** YAML scenarios (`pyyaml`), JSON and CSV results, and NumPy `.npz` caches for reachability maps. No database, and no Parquet until an approved dependency provides it.
 - **Viewer and figures:** `matplotlib` for static figures, and a small static HTML/JS page that loads the exported results JSON so the demo needs no backend. Any third-party JS library or optional live-server wrapper is proposed and approved before use, not assumed.
@@ -233,7 +233,7 @@ The cost can also include a manipulability penalty so that the chosen path stays
 
 ### 6.5 Collision checking
 
-Use an existing library rather than writing one. Start with robot links as capsules and fixtures as boxes; move to meshes with convex decomposition once the pipeline works. Check robot-versus-environment, tool-versus-part (allowing intended contact at the seam), and self-collision. Report minimum clearance, not just a boolean.
+Use convex hulls for robot links and boxes for fixtures, with GJK for distance; this is implemented in `collision/` and needs no new package (Section 16.4). Check robot-versus-environment, tool-versus-part (allowing intended contact at the seam), and self-collision. Report minimum clearance, not just a boolean. A path is checked at waypoints and at sampled states between them; the result is sampled, not a continuous guarantee.
 
 ### 6.6 Optimization
 
@@ -302,7 +302,7 @@ Validation is what separates this from a toy. Plan it as a first-class deliverab
 2. **Datasheet check:** computed envelope against the manufacturer reach diagram; target agreement within a few percent of stated reach.
 3. **Cross-tool agreement:** run identical scenes in RoboDK (via its API) or MoveIt and compare per-pose reachability and per-seam feasibility. Check licensing and trial terms before relying on RoboDK or any commercial tool.
 4. **Literature reproduction:** reproduce a reachability-map result from Reuleaux or a base-placement paper on a comparable robot.
-5. **Self-consistency (no collision yet):** any placement reported as feasible must pass a dense independent check, and perturbations within the claimed tolerated error must remain feasible.
+5. **Self-consistency:** any placement reported as feasible must pass a dense independent check, and perturbations within the claimed tolerated error must remain feasible. Collision results are samples at the stated settings, not a proof.
 6. **Benchmark suite (10 to 20 scenarios):** flat plate with a straight seam, L-shaped seam, circular seam, box edges, tube-to-plate, each with and without obstacles, run on at least two robots.
 7. **Expert review:** a short case study reviewed by a robotics professor or an automation engineer.
 
@@ -429,22 +429,44 @@ rejected (Section 16.4).
 - **Joint-limit margin:** 5% of each joint's range.
 - **Manipulability is reported, never used as a pass/fail gate.** It appears as a number (for example the minimum along the chosen path) in results and Pareto tables.
 
-### 16.4 Collision checking is deferred
+### 16.4 Collision screening is local and sampled
 
-Decision taken December 2026.
+Decision taken December 2026, updated December 2026.
 
-- **Status: not implemented.** No module checks collisions or clearance yet.
-- PyBullet has no wheel for this machine and needs a C++ toolchain. None is installed, and no build tools are added. `pybullet` is therefore an optional extra (`pip install -e .[collision]`), not a requirement. The engine, the CLI and the tests run without it.
-- Engine modules must not import PyBullet at module level. A collision stage, when it exists, imports it lazily and reports clearly when it is absent.
-- No collision library is swapped in. `python-fcl` and `trimesh` stay unapproved.
-- Every result must say that collision is not checked. "Feasible" currently means reachable and inside the joint-limit margin, nothing more.
+- **Status: implemented, not industrially validated.** `collision/` parses the
+  link meshes, takes their convex hulls, represents fixtures as boxes, and
+  uses an own GJK distance. PyBullet is still absent: no build tools are
+  added, and `pybullet` stays an optional extra that the engine does not
+  import.
+- A path is checked at the waypoints and at joint-space samples between them.
+  The step is configurable (`collision.resolution_rad`, default 0.10 rad).
+  Adaptive mode refines intervals near a collision, near low clearance, or
+  where the sample cap left a long step. The finest step is
+  `min_resolution_rad` (default 0.01 rad), bounded by `max_refinements` and
+  `max_samples`.
+- This is **not** continuous collision detection. A thin obstacle can still
+  sit between two checked states. Never write that a placement is
+  collision-free or safe.
+- Collision is now checked on the move between solved waypoints in the grid
+  and page, so a waypoint that is clear can still fail on the segment before
+  it. The report names the pair, the segment, the fractional position and the
+  sample number.
+- `scripts/path_collision_demo.py` shows a path that the old 0.10 rad uniform
+  pass accepts and adaptive and finer sampling reject. The measured numbers
+  are in `BENCHMARKS.md`.
+- Export gains the sampling settings, the checked sample count, the refined
+  count and the minimum clearance. `continuous_collision_guarantee` is listed
+  under `not_checked`.
 
-### 16.5 Web layer frozen
+### 16.5 Web layer kept thin
 
-Decision taken December 2026.
+Decision taken December 2026, extended December 2026.
 
-- The local web viewer is frozen. No new UI features and no redesign until the engine catches up.
-- Known unverified item: page state reset between two runs, after a failed run, was reviewed but not tested. Status: implemented but unverified.
+- The local web viewer stays thin: no redesign and no new page. Its existing coloured base grid was extended to show collision outcomes, per-cell details and a metric overlay. The grid and the export read the same outcome labels from `placement/outcome.py`.
+- The extended grid, outcome colours, cell details, the sampling line and
+  adaptive path collision were observed in Chromium in December 2026; the
+  two observations are listed in `BENCHMARKS.md`. The reset of the page state
+  between two runs, after a failed run, is still reviewed but not tested.
 
 ### 16.6 Validation limitation
 
@@ -461,7 +483,9 @@ Implemented December 2026.
 - Failures keep the per-point reasons `unreachable` and `joint_limit`, and add `discontinuous` when both waypoints are reachable but no single motion joins them.
 - Scenario settings: a `path:` block with `max_joint_jump_deg` (default 40) and `seeds_per_layer` (default 2). Without the block the CLI uses the faster per-point grid check and says so.
 - The check is slower than the per-point check, because every waypoint is solved for several seeds and frames.
-- Collisions are still not checked, so a continuous path can pass through a fixture.
+- Collisions are checked when a collision checker is supplied. The path check
+  then samples the moves between waypoints; it is still a sample, not a
+  guarantee.
 - The free spin is sampled on a finite grid, so a missing path is not proof that no physical path exists (Section 16.9).
 
 ### 16.8 Working rhythm
