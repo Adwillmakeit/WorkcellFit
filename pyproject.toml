@@ -20,8 +20,8 @@ classifiers = [
     "Topic :: Scientific/Engineering",
 ]
 # See PROJECT.md 16.14. matplotlib is planned for figures but no module
-# imports it yet, so it is an extra. PyBullet and the test oracle stay
-# optional (PROJECT.md 16.4 and 16.6).
+# imports it yet, so it is an extra. PyBullet, the test oracle and the FCL
+# cross-check stay optional (PROJECT.md 16.4 and 16.6).
 dependencies = [
     "numpy",
     "scipy",
@@ -33,6 +33,9 @@ dev = ["pytest", "ruff"]
 figures = ["matplotlib"]
 collision = ["pybullet"]
 oracle = ["roboticstoolbox-python"]
+# Independent check of the convex distance. Validation only: install it in a
+# separate environment so the engine keeps its three runtime dependencies.
+validation = ["python-fcl>=0.7.0.11"]
 
 [project.scripts]
 workcellfit = "workcellfit.cli:main"

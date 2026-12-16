@@ -169,6 +169,10 @@ feature.
 - The dense check and the robustness test are sampled, not proofs.
 - The robustness threshold is an acceptance rule, not a guarantee. The
   interval is approximate because the trials share one random stream.
+- The collision distance is checked against analytic formulas and cross-checked
+  against Python-FCL. That validates the arithmetic, not the convex hull, the
+  URDF or the kinematics. Python-FCL is a validation-only extra; engine modules
+  must not import it.
 - FK/IK are not yet cross-checked against a third-party implementation.
 - Only the UR10e is supported. The URDF is community data, cross-checked
   against the datasheet.
@@ -180,7 +184,9 @@ feature.
 - Runtime: `numpy`, `scipy`, `pyyaml`.
 - Dev extra: `pytest`, `ruff`.
 - Optional extras: `figures` (`matplotlib`, not imported yet), `collision`
-  (`pybullet`), `oracle` (`roboticstoolbox-python`).
+  (`pybullet`), `oracle` (`roboticstoolbox-python`), `validation`
+  (`python-fcl`, used only by `scripts/collision_validation.py` and the
+  skipped-by-default cross-check test).
 - Nothing else is added without asking first. A test-only oracle is allowed
   only as an extra and must never be imported by engine modules.
 

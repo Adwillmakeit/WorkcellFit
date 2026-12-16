@@ -49,6 +49,17 @@ def _tests() -> int:
     return subprocess.call([sys.executable, "-m", "pytest", str(ROOT / "tests")])
 
 
+def _collision_validation() -> int:
+    from workcellfit.collision.crosscheck import have_fcl
+
+    if not have_fcl():
+        print("   python-fcl is not installed; skipped (optional validation extra)")
+        return 0
+    return subprocess.call(
+        [sys.executable, str(ROOT / "scripts" / "collision_validation.py")]
+    )
+
+
 def _scenarios() -> int:
     from workcellfit.scenario import load_scenario
 
@@ -67,6 +78,7 @@ def main() -> int:
         _step("compile", _compile),
         _step("lint", _lint),
         _step("tests", _tests),
+        _step("collision validation", _collision_validation),
         _step("scenarios", _scenarios),
     ]
     return 1 if any(codes) else 0

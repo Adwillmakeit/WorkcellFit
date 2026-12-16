@@ -10,8 +10,9 @@ the base poses that pass every waypoint without a large joint jump between
 them. It also moves the base and part a little, re-runs the check, and reports
 how often the placement still works.
 
-The tool is a **screening aid**. It uses kinematics only. It does not check
-collisions, work angles, cycle time or safety.
+The tool is a **screening aid**. It checks kinematics, plus sampled collision
+against convex hulls and boxes. It does not check work angles, cycle time or
+safety, and collision results are sampled, not continuous.
 
 ## Status
 
@@ -24,7 +25,7 @@ collisions, work angles, cycle time or safety.
 | Path-continuous IK (layered graph + dynamic programming) | Implemented |
 | Dense continuity re-check and tool-deviation report | Partially implemented |
 | Monte Carlo robustness with a 95% interval | Partially implemented |
-| Collision screening (convex hulls, boxes, sampled path) | Implemented, not validated |
+| Collision screening (convex hulls, boxes, sampled path) | Implemented; distance checked against analytic cases and Python-FCL |
 | Work-angle / travel-angle cone | Unimplemented |
 | Reachability map, optimizer, second robot | Unimplemented |
 | FK/IK against an independent oracle | Unverified |
@@ -171,11 +172,16 @@ Limits that matter:
 ```bash
 python -m pytest
 python scripts/check.py
+
+# optional independent collision check, in a separate environment
+python -m pip install ".[validation]"
+python scripts/collision_validation.py
 ```
 
 `scripts/check.py` compiles the sources, runs `ruff` when it is installed,
-runs the tests and parses every file in `scenarios/`. It returns 0 only when
-every step passes.
+runs the tests, runs the collision cross-check when python-fcl is present, and
+parses every file in `scenarios/`. It returns 0 only when every step passes.
+Results are in `BENCHMARKS.md` section 5.
 
 The suite covers transforms, forward kinematics against a closed-form planar
 arm, the Jacobian against finite differences, IK round trips, UR10e link
