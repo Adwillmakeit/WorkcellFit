@@ -9,7 +9,7 @@ A benchmark shows what the code did on one machine. It is not a guarantee for
 another cell, robot or computer. Collision results are sampled, never
 continuous.
 
-**Commit:** the collision-enabled robustness change on top of `e8dba7a`
+**Commit:** `c81eac5` (collision-enabled robustness) on top of `e8dba7a`
 (collision validation) and `87c697d` (adaptive sampling). Each benchmark record
 names the commit it was measured on.
 
@@ -49,7 +49,7 @@ Run any row with:
 | `path_seam.yaml` | `87c697d` | 1 | 1 | 0 | none | 4.22 s | dense factor 4 passed |
 | `robust_path_seam.yaml` | `87c697d` | 1 | 1 | 0 | none | 4.77 s | 5 robustness trials |
 | `robust_compare.yaml` | `87c697d` | 3 | 3 | 0 | none | 5.24 s | 3 trials on 3 placements |
-| `robust_collision_demo.yaml` | this change | 3 | 1 | 2 | 2 collision | 240 s | 100 robustness trials; 39 collision failures; see section 6 |
+| `robust_collision_demo.yaml` | `c81eac5` | 3 | 1 | 2 | 2 collision | 240 s | 100 robustness trials; 39 collision failures; see section 6 |
 
 The failure categories in the whole engine are the four outcome labels plus
 the failure reasons `unreachable`, `joint_limit`, `collision` and

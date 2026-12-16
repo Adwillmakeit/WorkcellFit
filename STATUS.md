@@ -42,7 +42,7 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 
 ## Collision-enabled robustness evidence
 
-This change adds collision to robustness trials and compares
+Commit `c81eac5` adds collision to robustness trials and compares
 kinematic-only and collision-enabled runs on the same placements, ranges and
 seed (`scripts/robustness_collision_compare.py`).
 
