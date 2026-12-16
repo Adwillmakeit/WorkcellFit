@@ -43,7 +43,8 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 
 ## Welding constraint evidence
 
-The welding process constraint is implemented in `processes/welding.py`. It
+Commit `cab77ae` adds the process interface and welding constraints. The
+welding process constraint is implemented in `processes/welding.py`. It
 is connected to the core engine only through `processes/base.py`. The seam
 provides the travel tangent, outward surface normal and TCP frame; the welding
 constraint supplies sampled acceptable tool `+Z` axes and checks the actual

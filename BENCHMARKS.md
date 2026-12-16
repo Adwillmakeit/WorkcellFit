@@ -9,10 +9,9 @@ A benchmark shows what the code did on one machine. It is not a guarantee for
 another cell, robot or computer. Collision results are sampled, never
 continuous.
 
-**Commit:** welding process constraints (see the commit recorded below) on top
-of `c81eac5` (collision-enabled robustness), `e8dba7a` (collision validation)
-and `87c697d` (adaptive sampling). Each benchmark record names the commit it
-was measured on.
+**Commit:** `cab77ae` (welding process constraints) on top of `c81eac5`
+(collision-enabled robustness), `e8dba7a` (collision validation) and `87c697d`
+(adaptive sampling). Each benchmark record names the commit it was measured on.
 
 **Environment:** Windows 11, Git Bash, Python 3.11.9, numpy 2.4.6, scipy
 1.17.1, PyYAML 6.0.4, pytest 9.2.0. Runtimes include Python start-up. A rerun
@@ -54,8 +53,8 @@ Run any row with:
 | `robust_path_seam.yaml` | `87c697d` | 1 | 1 | 0 | none | 4.77 s | 5 robustness trials |
 | `robust_compare.yaml` | `87c697d` | 3 | 3 | 0 | none | 5.24 s | 3 trials on 3 placements |
 | `robust_collision_demo.yaml` | `c81eac5` | 3 | 1 | 2 | 2 collision | 240 s | 100 robustness trials; 39 collision failures; see section 6 |
-| `welding_seam.yaml` | welding commit | 3 | 2 | 1 | 1 orientation | 26.1 s | work 10 +/- 3, travel 10 +/- 3, step 3, spin 4; see section 7 |
-| `welding_orientation_failure.yaml` | welding commit | 2 | 1 | 1 | 1 orientation | 14.8 s | desired axis from seam, tolerances +/- 2, step 2, spin 2; see section 7 |
+| `welding_seam.yaml` | `cab77ae` | 3 | 2 | 1 | 1 orientation | 26.1 s | work 10 +/- 3, travel 10 +/- 3, step 3, spin 4; see section 7 |
+| `welding_orientation_failure.yaml` | `cab77ae` | 2 | 1 | 1 | 1 orientation | 14.8 s | desired axis from seam, tolerances +/- 2, step 2, spin 2; see section 7 |
 
 The failure categories in the whole engine are the outcome labels
 (`feasible`, `kinematic_failure`, `collision_failure`, `orientation_failure`,
@@ -362,9 +361,9 @@ the other four categories stay at zero.
 
 ## 7. Welding process constraints: analytic checks and examples
 
-This section measures the welding process constraint added in the welding
-commit. It is a correctness and screening record, **not** industrial welding
-validation.
+This section measures the welding process constraint added in commit
+`cab77ae`. It is a correctness and screening record, **not** industrial
+welding validation.
 
 ### Method
 
