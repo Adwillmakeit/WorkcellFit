@@ -167,6 +167,7 @@ def test_classify_failure_maps_reasons_and_unknown_reasons():
     assert classify_failure("unreachable") == "kinematic_failure"
     assert classify_failure("joint_limit") == "joint_limit_failure"
     assert classify_failure("discontinuous") == "path_discontinuity"
+    assert classify_failure("orientation") == "orientation_failure"
     assert classify_failure("collision") == "collision_failure"
     assert classify_failure("something else") == "evaluation_error"
 

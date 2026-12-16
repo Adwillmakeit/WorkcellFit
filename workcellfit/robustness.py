@@ -60,24 +60,35 @@ from scipy.stats import norm
 from workcellfit.collision.scene import PathCheckSettings
 from workcellfit.pathik import DEFAULT_MAX_JOINT_JUMP, evaluate_path
 from workcellfit.placement import PlacementCriteria
-from workcellfit.placement.feasibility import DISCONTINUOUS, JOINT_LIMIT, UNREACHABLE
+from workcellfit.placement.feasibility import (
+    DISCONTINUOUS,
+    JOINT_LIMIT,
+    ORIENTATION,
+    UNREACHABLE,
+)
 from workcellfit.robots.model import RobotModel
 from workcellfit.tasks import Seam
 from workcellfit.transform import transform
 
 PRELIMINARY_LABEL = "preliminary kinematic robustness only"
 COLLISION_LABEL = "preliminary robustness with sampled collision screening"
+PROCESS_LABEL = "preliminary robustness with sampled process constraints"
+PROCESS_COLLISION_LABEL = (
+    "preliminary robustness with sampled process constraints and collision screening"
+)
 
 COLLISION_REASON = "collision"
 KINEMATIC_FAILURE = "kinematic_failure"
 JOINT_LIMIT_FAILURE = "joint_limit_failure"
 PATH_DISCONTINUITY = "path_discontinuity"
+ORIENTATION_FAILURE = "orientation_failure"
 COLLISION_FAILURE = "collision_failure"
 EVALUATION_ERROR = "evaluation_error"
 FAILURE_CATEGORIES = (
     KINEMATIC_FAILURE,
     JOINT_LIMIT_FAILURE,
     PATH_DISCONTINUITY,
+    ORIENTATION_FAILURE,
     COLLISION_FAILURE,
     EVALUATION_ERROR,
 )
@@ -85,6 +96,7 @@ _REASON_TO_CATEGORY = {
     UNREACHABLE: KINEMATIC_FAILURE,
     JOINT_LIMIT: JOINT_LIMIT_FAILURE,
     DISCONTINUOUS: PATH_DISCONTINUITY,
+    ORIENTATION: ORIENTATION_FAILURE,
     COLLISION_REASON: COLLISION_FAILURE,
 }
 
@@ -209,6 +221,7 @@ class RobustnessReport:
     failure_reasons: dict[str, int]
     runtime_s: float
     collision_enabled: bool = False
+    process_enabled: bool = False
     collision_settings: PathCheckSettings | None = None
     collision_samples: int = 0
     collision_refined_samples: int = 0
@@ -264,6 +277,10 @@ class RobustnessReport:
 
     @property
     def label(self) -> str:
+        if self.process_enabled and self.collision_enabled:
+            return PROCESS_COLLISION_LABEL
+        if self.process_enabled:
+            return PROCESS_LABEL
         return COLLISION_LABEL if self.collision_enabled else PRELIMINARY_LABEL
 
 
@@ -275,6 +292,7 @@ class PlacementComparison:
     settings: RobustnessSettings
     feasible_placements: int
     max_placements: int
+    process_enabled: bool = False
 
     @property
     def runtime_s(self) -> float:
@@ -298,6 +316,10 @@ class PlacementComparison:
 
     @property
     def label(self) -> str:
+        if self.process_enabled and self.collision_enabled:
+            return PROCESS_COLLISION_LABEL
+        if self.process_enabled:
+            return PROCESS_LABEL
         return COLLISION_LABEL if self.collision_enabled else PRELIMINARY_LABEL
 
     @property
@@ -452,6 +474,7 @@ def run_robustness(
         failure_reasons=reasons,
         runtime_s=time.perf_counter() - start,
         collision_enabled=use_collision,
+        process_enabled=seam.process is not None,
         collision_settings=effective_collision,
         collision_samples=collision_samples,
         collision_refined_samples=collision_refined_samples,
@@ -504,6 +527,7 @@ def run_robustness_comparison(
         settings=settings,
         feasible_placements=feasible,
         max_placements=settings.max_placements,
+        process_enabled=seam.process is not None,
     )
 
 

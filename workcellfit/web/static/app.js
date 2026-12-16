@@ -10,12 +10,14 @@ let clock = null;
 const FEASIBLE = "feasible";
 const KINEMATIC_FAILURE = "kinematic_failure";
 const COLLISION_FAILURE = "collision_failure";
+const ORIENTATION_FAILURE = "orientation_failure";
 const UNEVALUATED = "unevaluated";
 
 const SWATCH = {
   [FEASIBLE]: "#22a06b",
   [KINEMATIC_FAILURE]: "#e5a13a",
   [COLLISION_FAILURE]: "#dd5a52",
+  [ORIENTATION_FAILURE]: "#9b59b6",
   [UNEVALUATED]: "#eef2f7",
 };
 
@@ -24,6 +26,7 @@ const LEGEND = {
     [FEASIBLE, "feasible"],
     [KINEMATIC_FAILURE, "kinematic failure"],
     [COLLISION_FAILURE, "collision failure"],
+    [ORIENTATION_FAILURE, "orientation failure"],
     [UNEVALUATED, "not evaluated"],
   ],
 };
@@ -109,6 +112,8 @@ function reason(code) {
       return "IK solved it, but outside the joint-limit margin";
     case "collision":
       return "robot or tool is in collision at this waypoint";
+    case "orientation":
+      return "no tool orientation inside the process limits is reachable at this waypoint";
     case "discontinuous":
       return "the arm cannot move to this waypoint without a joint jump";
     default:
@@ -144,6 +149,7 @@ function statusOf(candidate) {
   if (reasons.has("collision") || (!reasons.size && (candidate.collisions || []).length)) {
     return COLLISION_FAILURE;
   }
+  if (reasons.has("orientation")) return ORIENTATION_FAILURE;
   return KINEMATIC_FAILURE;
 }
 
@@ -152,9 +158,11 @@ function statusText(status) {
     ? "Feasible"
     : status === COLLISION_FAILURE
       ? "Collision failure"
-      : status === KINEMATIC_FAILURE
-        ? "Kinematic failure"
-        : "Not evaluated";
+      : status === ORIENTATION_FAILURE
+        ? "Orientation failure"
+        : status === KINEMATIC_FAILURE
+          ? "Kinematic failure"
+          : "Not evaluated";
 }
 
 function failureList(result) {
@@ -529,6 +537,7 @@ function cellStatusOf(items) {
   const statuses = items.map(statusOf);
   if (statuses.includes(FEASIBLE)) return FEASIBLE;
   if (statuses.includes(COLLISION_FAILURE)) return COLLISION_FAILURE;
+  if (statuses.includes(ORIENTATION_FAILURE)) return ORIENTATION_FAILURE;
   if (statuses.includes(KINEMATIC_FAILURE)) return KINEMATIC_FAILURE;
   return UNEVALUATED;
 }

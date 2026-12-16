@@ -38,6 +38,7 @@ if TYPE_CHECKING:
 UNREACHABLE = "unreachable"
 JOINT_LIMIT = "joint_limit"
 DISCONTINUOUS = "discontinuous"
+ORIENTATION = "orientation"
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,8 @@ class PlacementResult:
     def feasible(self) -> bool:
         if self.collision_checked and self.collisions:
             return False
+        if self.failures:
+            return False
         return self.pass_rate >= self.required_pass_rate - 1e-12
 
 
@@ -144,6 +147,7 @@ def evaluate_targets(
     stop_at_first_failure: bool = True,
     collision_checker: "CollisionChecker | None" = None,
     collision_settings: "PathCheckSettings | None" = None,
+    tool_validator=None,
 ) -> PlacementResult:
     """Check one base pose against precomputed world-frame targets.
 
@@ -201,10 +205,21 @@ def evaluate_targets(
             if result.success:
                 reason = JOINT_LIMIT
         if found is None:
+            if tool_validator is not None and reason == UNREACHABLE:
+                # Only process-valid tool axes were offered at this waypoint.
+                reason = ORIENTATION
             failures.append(WaypointFailure(index, reason))
             if stop_at_first_failure:
                 break
             continue
+        if tool_validator is not None:
+            state = forward_kinematics(model, found, tcp_offset)
+            tool_poses = (base_pose @ state.tcp)[None, :, :]
+            if tool_validator(tool_poses, indices=[index]):
+                failures.append(WaypointFailure(index, ORIENTATION))
+                if stop_at_first_failure:
+                    break
+                continue
         if collision_checker is not None:
             if np.allclose(base_pose, np.eye(4), atol=1e-12):
                 state_collisions = collision_checker.check_q(found, tcp_offset)
@@ -315,4 +330,5 @@ def evaluate_placement(
         stop_at_first_failure=stop_at_first_failure,
         collision_checker=collision_checker,
         collision_settings=collision_settings,
+        tool_validator=seam.tool_frame_validator(part_pose),
     )

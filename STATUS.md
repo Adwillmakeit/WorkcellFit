@@ -28,6 +28,7 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 | Collision on the move between waypoints | `placement/feasibility.py` | `test_collision.py` | page and `collision_seam.yaml` | one collision checker call per solved segment; sampled |
 | Base-pose grid search | `placement/grid.py` | `test_placement.py` | `straight_seam.yaml` | exhaustive grid, no optimizer |
 | Path-continuous IK | `pathik.py` | `test_pathik.py` | `path_seam.yaml` | sampled spin grid |
+| Welding work-angle and travel-angle constraints | `processes/base.py`, `processes/welding.py`, `tasks/seam.py` | `test_process_welding.py` | `welding_seam.yaml`, `welding_orientation_failure.yaml` | sampled angular grid; fixed tool/TCP convention; no stand-off check; not industrial welding validation |
 | Scenario parsing | `scenario.py` | `test_scenario.py` | `scenarios/*.yaml` | unknown keys are rejected |
 | CLI, JSON and CSV export | `cli.py`, `export.py` | `test_cli.py`, `test_examples.py` | all scenarios | — |
 | Free-spin sensitivity measurement | `scripts/spin_sensitivity.py` | not a test | script run | numbers are machine-specific |
@@ -36,9 +37,31 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 
 | Feature | Module | Test | Example | Limit |
 | --- | --- | --- | --- | --- |
-| Monte Carlo robustness, failure categories and Wilson interval | `robustness.py` | `test_robustness.py` | `robust_path_seam.yaml`, `robust_compare.yaml`, `robust_collision_demo.yaml`, `scripts/robustness_collision_compare.py` | sampled path check; optional sampled collision per trial; kinematic-only mode kept with `robustness.collision: false`; base and part pose move; interval is approximate; pass rate is observed, not a reliability guarantee |
+| Monte Carlo robustness, failure categories and Wilson interval | `robustness.py` | `test_robustness.py` | `robust_path_seam.yaml`, `robust_compare.yaml`, `robust_collision_demo.yaml`, `scripts/robustness_collision_compare.py` | sampled path check; optional sampled collision per trial; kinematic-only mode kept with `robustness.collision: false`; base and part pose move; process orientation failure is reported as `orientation_failure`; interval is approximate; pass rate is observed, not a reliability guarantee |
 | Dense continuity check and tool deviation | `validation.py` | `test_validation.py` | `path_seam.yaml` | a pass is evidence at one spacing, not a proof; capped placements |
 | Live base grid, cell details, sampling line | `web/` | none | `python -m workcellfit.web` | grid and collision detail observed in a browser (see `BENCHMARKS.md`); state reset after a failed run still untested; only manipulability is an overlay |
+
+## Welding constraint evidence
+
+The welding process constraint is implemented in `processes/welding.py`. It
+is connected to the core engine only through `processes/base.py`. The seam
+provides the travel tangent, outward surface normal and TCP frame; the welding
+constraint supplies sampled acceptable tool `+Z` axes and checks the actual
+tool axis from forward kinematics at every waypoint.
+
+| Check | Result |
+| --- | --- |
+| Analytic tests in `tests/test_process_welding.py` | Work angle, travel angle, combined formula, normal projection, rigid part-pose transform, reversed seam, tolerance boundaries, valid and invalid tool axes |
+| Example with nominal angles | `welding_seam.yaml`: 3 candidates, 2 feasible, 1 `orientation_failure` at x = 0.3 m |
+| Example with explicit desired axis | `welding_orientation_failure.yaml`: 2 candidates, 1 feasible, 1 `orientation_failure` at x = 0.45 m |
+| Core integration | Grid, path, dense validation and robustness use the same process validator; failure reason is `orientation` and robustness category is `orientation_failure` |
+| Export | JSON includes the process configuration, conventions and checked/not-checked lists; CSV includes process columns |
+
+Known limits: angular tolerances are sampled on a finite grid, not continuous;
+the torch is treated as rotationally symmetric; only orientation is gated (no
+stand-off, torch geometry, heat input or weld quality); examples use synthetic
+geometry, one robot and one machine; this is **not** industrial welding
+validation. The conventions and equations are in `PROJECT.md` section 16.15.
 
 ## Collision-enabled robustness evidence
 
@@ -111,6 +134,7 @@ poses. 82 pairs, 3 fixed seeds:
 | Feature | Module | Why unverified | What would verify it |
 | --- | --- | --- | --- |
 | FK/IK against an independent implementation | `kinematics/` | `roboticstoolbox-python` is not installed | run the `oracle` extra and compare poses |
+| Industrial welding validation | `processes/welding.py` | no welding procedure, real cell data or third-party weld planner was used | compare orientation results with a validated offline programming tool and a qualified welding procedure |
 | Viewer state reset after a failed run | `web/static/app.js` | reviewed, not tested | a browser test of two runs in a row |
 | CI workflow | `.github/workflows/ci.yml` | the repository has no remote | first run on GitHub |
 
@@ -119,7 +143,9 @@ poses. 82 pairs, 3 fixed seeds:
 | Feature | Notes |
 | --- | --- |
 | Continuous collision guarantee | all methods are sampled; none has a sweep or interval proof |
-| Work-angle and travel-angle cone | the torch axis is fixed per seam |
+| Continuous orientation guarantee | process tolerances are sampled on a finite angular grid |
+| Painting, drilling and cutting constraints | only the small process interface is documented; welding is the only implemented process |
+| Stand-off distance constraint | seam positions are checked, but only tool orientation is gated today |
 | Reachability map pre-filter | grid search only |
 | Placement optimizer (CMA-ES, PSO) | no optimizer package, none written |
 | Second robot | UR10e only |

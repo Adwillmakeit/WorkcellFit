@@ -1,0 +1,40 @@
+# Welding seam with an explicit desired torch axis and angular tolerances.
+# Run: python -m workcellfit scenarios/welding_orientation_failure.yaml --out results
+#
+# This scenario shows that a placement can pass kinematics and still fail the
+# process orientation limits. It is an example, not industrial welding data.
+#
+# The desired axis below is about work angle +30 deg and travel angle +20 deg
+# for surface_normal [0, 0, 1] and travel direction +X. The tolerances are
+# symmetric half-widths around that desired axis.
+name: welding_orientation_failure
+robot: ur10e
+
+seam:
+  waypoints_m:
+    - [0.45, 0.00, 0.50]
+    - [0.60, 0.00, 0.50]
+  torch_axis: [0.3006, 0.4769, -0.8259]
+  spin_samples: 2
+
+process:
+  type: welding
+  surface_normal: [0.0, 0.0, 1.0]
+  work_angle_tolerance_deg: 2.0
+  travel_angle_tolerance_deg: 2.0
+  angle_step_deg: 2.0
+
+search:
+  x_m: [0.00, 0.45]
+  y_m: [0.00, 0.00]
+  z_m: [0.00, 0.00]
+  yaw_deg: [0.00, 0.00]
+  step_m: 0.45
+
+path:
+  max_joint_jump_deg: 40.0
+  seeds_per_layer: 2
+
+run:
+  seed: 0
+  restarts: 2

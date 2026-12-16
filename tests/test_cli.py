@@ -208,6 +208,7 @@ def test_cli_exports_collision_configuration_and_categories(tmp_path, capsys):
         "kinematic_failure",
         "joint_limit_failure",
         "path_discontinuity",
+        "orientation_failure",
         "collision_failure",
         "evaluation_error",
     }

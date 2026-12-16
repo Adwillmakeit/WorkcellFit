@@ -6,9 +6,9 @@ not silently ignored, so a typo cannot change a result without a warning.
 Units are metres and degrees, as in the plan.
 
 A scenario can enable collision with box fixtures and path-sampling settings,
-and can add robustness trials and a dense validation check. The work-angle
-cone is still not implemented, so the loader rejects its keys instead of
-pretending to use them.
+and can add robustness trials, a dense validation check and a process block.
+The only process implemented today is welding orientation constraints. Unknown
+keys and unsupported process types are errors, not silently ignored.
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ import numpy as np
 import yaml
 
 from workcellfit.placement import BaseGrid, PlacementCriteria
+from workcellfit.processes import ProcessConstraint, WeldingConstraint
 from workcellfit.robustness import PerturbationRanges, RobustnessSettings
 from workcellfit.tasks import Seam
 from workcellfit.transform import transform
@@ -40,6 +41,7 @@ TOP_LEVEL = (
     "validation",
     "run",
     "collision",
+    "process",
 )
 NAME_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
 
@@ -104,6 +106,24 @@ def _three_pairs(value: Any, where: str) -> tuple[tuple[float, float], ...]:
     if not isinstance(value, (list, tuple)) or len(value) != 3:
         raise ScenarioError(f"{where} must be a list of 3 [low, high] pairs")
     return tuple(_pair(item, f"{where}[{index}]") for index, item in enumerate(value))
+
+
+def _axis_set(value: Any, where: str, count: int) -> np.ndarray:
+    """One vector of length 3, or one vector per seam waypoint."""
+    def is_number(item: Any) -> bool:
+        return not isinstance(item, bool) and isinstance(item, (int, float))
+
+    if not isinstance(value, (list, tuple)):
+        raise ScenarioError(f"{where} must be a vector or a list of vectors")
+    if len(value) == 3 and all(is_number(item) for item in value):
+        return _vector(value, where)
+    if len(value) == count and all(isinstance(item, (list, tuple)) for item in value):
+        return np.array(
+            [_vector(item, f"{where}[{index}]") for index, item in enumerate(value)]
+        )
+    raise ScenarioError(
+        f"{where} must be one 3-number vector or {count} 3-number vectors"
+    )
 
 
 def _resample(points: np.ndarray, spacing: float) -> np.ndarray:
@@ -202,6 +222,7 @@ class Scenario:
     robustness: RobustnessSettings | None = None
     validation: ValidationSettings | None = None
     collision: CollisionSettings | None = None
+    process: ProcessConstraint | None = None
 
 
 def parse_scenario(document: Any) -> Scenario:
@@ -251,8 +272,23 @@ def _build(scenario: dict) -> Scenario:
     points = np.array([_vector(item, f"seam.waypoints_m[{index}]") for index, item in enumerate(raw)])
     if "spacing_m" in seam:
         points = _resample(points, _number(seam["spacing_m"], "seam.spacing_m"))
-    torch_axis = _vector(seam.get("torch_axis", [0.0, 0.0, -1.0]), "seam.torch_axis")
+    has_torch_axis = "torch_axis" in seam
+    torch_axis = (
+        _axis_set(seam["torch_axis"], "seam.torch_axis", len(points))
+        if has_torch_axis
+        else None
+    )
     spin_samples = _integer(seam.get("spin_samples", 12), "seam.spin_samples", 1, 72)
+
+    process = None
+    surface_normal = None
+    if "process" in scenario:
+        process, surface_normal = _process_settings(
+            scenario["process"], len(points), has_torch_axis=has_torch_axis
+        )
+    elif torch_axis is None:
+        # Legacy scenarios without a process keep the fixed down-facing torch.
+        torch_axis = _vector([0.0, 0.0, -1.0], "seam.torch_axis")
 
     search = _mapping(
         scenario.get("search"),
@@ -324,10 +360,21 @@ def _build(scenario: dict) -> Scenario:
             )
         validation = _validation_settings(scenario["validation"])
 
+    try:
+        seam_model = Seam(
+            positions=points,
+            torch_axis=torch_axis,
+            spin_samples=spin_samples,
+            surface_normal=surface_normal,
+            process=process,
+        )
+    except ValueError as exc:
+        raise ScenarioError(str(exc)) from None
+
     return Scenario(
         name=name,
         robot=robot,
-        seam=Seam(positions=points, torch_axis=torch_axis, spin_samples=spin_samples),
+        seam=seam_model,
         grid=grid,
         criteria=criteria,
         part_pose=part_pose,
@@ -338,7 +385,75 @@ def _build(scenario: dict) -> Scenario:
         robustness=robustness,
         validation=validation,
         collision=collision,
+        process=process,
     )
+
+
+def _process_settings(
+    value: Any, waypoints: int, *, has_torch_axis: bool
+) -> tuple[WeldingConstraint, np.ndarray]:
+    spec = _mapping(
+        value,
+        "process",
+        required=("type", "surface_normal"),
+        optional=(
+            "work_angle_deg",
+            "travel_angle_deg",
+            "work_angle_tolerance_deg",
+            "travel_angle_tolerance_deg",
+            "angle_step_deg",
+        ),
+    )
+    if spec["type"] != "welding":
+        raise ScenarioError(
+            f"process.type: unsupported process {spec['type']!r}; only 'welding' is implemented"
+        )
+    surface_normal = _axis_set(spec["surface_normal"], "process.surface_normal", waypoints)
+    has_angles = "work_angle_deg" in spec or "travel_angle_deg" in spec
+    if not has_torch_axis and not has_angles:
+        raise ScenarioError(
+            "process: give seam.torch_axis or process.work_angle_deg and "
+            "process.travel_angle_deg"
+        )
+    if has_torch_axis and has_angles:
+        raise ScenarioError(
+            "process: give either seam.torch_axis or process.work_angle_deg and "
+            "process.travel_angle_deg, not both"
+        )
+    if has_angles and ("work_angle_deg" not in spec or "travel_angle_deg" not in spec):
+        raise ScenarioError(
+            "process: work_angle_deg and travel_angle_deg must be given together"
+        )
+    step = spec.get("angle_step_deg")
+    try:
+        constraint = WeldingConstraint(
+            work_angle_deg=(
+                None
+                if "work_angle_deg" not in spec
+                else _number(spec["work_angle_deg"], "process.work_angle_deg")
+            ),
+            travel_angle_deg=(
+                None
+                if "travel_angle_deg" not in spec
+                else _number(spec["travel_angle_deg"], "process.travel_angle_deg")
+            ),
+            work_tolerance_deg=_number(
+                spec.get("work_angle_tolerance_deg", 0.0),
+                "process.work_angle_tolerance_deg",
+            ),
+            travel_tolerance_deg=_number(
+                spec.get("travel_angle_tolerance_deg", 0.0),
+                "process.travel_angle_tolerance_deg",
+            ),
+            angle_step_deg=(
+                None
+                if step is None
+                else _number(step, "process.angle_step_deg")
+            ),
+        )
+    except ValueError as exc:
+        raise ScenarioError(str(exc)) from None
+    return constraint, surface_normal
 
 
 def _path_settings(value: Any) -> PathSettings:

@@ -12,7 +12,9 @@ again:
    segment. Positions are linear, the torch axis is interpolated and
    normalised.
 2. The denser seam is checked with :func:`workcellfit.pathik.evaluate_path`,
-   with its own IK random stream, so it is a second, independent run.
+   with its own IK random stream, so it is a second, independent run. Any
+   process constraint on the seam is kept and re-sampled from the dense
+   tangents and surface normals.
 3. When the dense path exists, the module measures how far the tool strays
    from the straight chord between two dense waypoints while the joints move
    linearly. A large deviation is a warning that the waypoint spacing is too
@@ -86,21 +88,49 @@ def densify(seam: Seam, factor: int = DEFAULT_DENSE_FACTOR) -> Seam:
     positions = np.asarray(seam.positions, dtype=float)
     axes = np.asarray(seam.torch_axis, dtype=float)
     if len(positions) < 2:
-        return Seam(positions.copy(), axes.copy(), spin_samples=seam.spin_samples)
+        return Seam(
+            positions.copy(),
+            axes.copy(),
+            spin_samples=seam.spin_samples,
+            surface_normal=None if seam.surface_normal is None else seam.surface_normal.copy(),
+            process=seam.process,
+        )
 
+    normals = None if seam.surface_normal is None else np.asarray(seam.surface_normal, dtype=float)
     dense_positions = [positions[0]]
     dense_axes = [axes[0]]
+    dense_normals = [] if normals is not None else None
+    if dense_normals is not None:
+        dense_normals.append(normals[0])
     for index in range(len(positions) - 1):
         start, end = positions[index], positions[index + 1]
         axis_start, axis_end = axes[index], axes[index + 1]
+        normal_start = normal_end = None
+        if normals is not None:
+            normal_start, normal_end = normals[index], normals[index + 1]
         for step in range(1, factor + 1):
             fraction = step / factor
             dense_positions.append(start + fraction * (end - start))
             blend = axis_start + fraction * (axis_end - axis_start)
             norm = float(np.linalg.norm(blend))
             dense_axes.append(axis_start if norm < 1e-9 else blend / norm)
+            if dense_normals is not None:
+                normal_blend = normal_start + fraction * (normal_end - normal_start)
+                normal_norm = float(np.linalg.norm(normal_blend))
+                dense_normals.append(
+                    normal_start if normal_norm < 1e-9 else normal_blend / normal_norm
+                )
+    # With a process and a derived nominal axis, regenerate the desired axes
+    # from the denser tangent and normal. An explicit torch_axis is interpolated.
+    dense_torch_axis = None if (
+        seam.process is not None and not seam.desired_axis_explicit
+    ) else np.array(dense_axes)
     return Seam(
-        np.array(dense_positions), np.array(dense_axes), spin_samples=seam.spin_samples
+        np.array(dense_positions),
+        dense_torch_axis,
+        spin_samples=seam.spin_samples,
+        surface_normal=None if dense_normals is None else np.array(dense_normals),
+        process=seam.process,
     )
 
 

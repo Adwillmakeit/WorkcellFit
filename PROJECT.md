@@ -109,16 +109,17 @@ The project exercises skills that transfer across robotics, automation, and soft
 
 The table below is the target design, not a list of what exists today.
 `STATUS.md` is the authoritative feature table. The code has `robots`,
-`kinematics`, `tasks`, `pathik`, `placement`, `robustness`, `validation`,
-`scenario`, `cli`, `export`, `collision` and `web`. The modules `reachability`,
-`scoring`, `explain` and `io` are not built.
+`kinematics`, `tasks`, `processes`, `pathik`, `placement`, `robustness`,
+`validation`, `scenario`, `cli`, `export`, `collision` and `web`. The modules
+`reachability`, `scoring`, `explain` and `io` are not built.
 
 | Module | Responsibility |
 | --- | --- |
 | `robots` | Load URDFs and datasheet metadata; expose kinematic chain, joint limits, link geometry, TCP |
 | `kinematics` | Forward kinematics, Jacobian, analytic IK where available, numerical IK fallback, manipulability |
 | `reachability` | Voxelized capability map per robot; forward and inverse queries; cached to disk |
-| `tasks` | Seam representation, tolerance cones, free-spin sampling |
+| `tasks` | Seam representation, candidate target frames, free-spin sampling |
+| `processes` | Small process-constraint interface; welding work-angle and travel-angle constraints |
 | `pathik` | Path-continuous IK (layered graph and dynamic programming) |
 | `collision` | Own GJK over convex hulls and box obstacles; robot-versus-environment, tool-versus-part and self-collision checks; sampled path checks and clearance |
 | `placement` | Candidate generation, filtering, grid search, optimizer wrappers |
@@ -207,10 +208,10 @@ Load URDFs from ROS-Industrial support packages (Universal Robots, KUKA, Fanuc, 
 A welding torch is rotationally symmetric about its axis, so the process does not care about spin about that axis. A 6-axis robot therefore has a redundant degree of freedom on a 5-DOF task. Each waypoint becomes a set of acceptable frames:
 
 - position fixed on the seam,
-- torch axis within a cone defined by work-angle and travel-angle tolerances,
+- torch axis within the work-angle and travel-angle tolerances,
 - spin about the torch axis free (sampled, for example every 10 to 15 degrees).
 
-This is what makes the problem richer than point reachability and is the technical heart of the project.
+This is what makes the problem richer than point reachability and is the technical heart of the project. The implemented welding version uses a sampled rectangular work/travel angle window; its exact frame conventions are in Section 16.15.
 
 ### 6.3 Path-continuous IK
 
@@ -569,4 +570,82 @@ Added December 2026.
 - `scripts/check.py` compiles the sources, runs `ruff` when it is present, runs the tests and parses every example scenario. `.github/workflows/ci.yml` runs the same script on Ubuntu and Windows with Python 3.11. The workflow has not run on GitHub, because the repository has no remote.
 - `.gitattributes` fixes line endings on every platform. The license is MIT. The robot description keeps its own BSD-3-Clause license.
 - The older `WorkcellFit Project Plan.md` was folded into this document and removed. Git history keeps it.
+
+### 16.15 Process constraints and welding
+
+Implemented December 2026.
+
+- **Small interface, no plugin framework.** `workcellfit/processes/base.py`
+defines a `ProcessConstraint` with `name`, `failure_reason`, `desired_axes`,
+`candidate_axes`, `check`, `summary`, `describe` and `conventions`. The shared
+engine still owns FK/IK, joint limits, path continuity, collision, base
+placement and robustness. The process module only supplies acceptable tool
+axes and checks actual tool axes against the workpiece. `pathik.py`,
+`placement/feasibility.py` and `validation.py` talk to a callback and frame
+list, not to welding code.
+- **Only welding is implemented.** `workcellfit/processes/welding.py` provides
+configurable work-angle and travel-angle limits, a desired torch orientation
+and symmetric angular tolerances. Scenario key `process.type` must be
+`welding`; another value is a clear scenario error.
+- **Frame conventions, part frame:**
+  - `T` is the unit seam tangent in waypoint order (the travel direction).
+  - `N` is the outward surface normal supplied by `process.surface_normal`.
+    It is normalised and projected perpendicular to `T`.
+  - `L = N x T`, so `(T, L, N)` is right-handed.
+  - The tool frame is the TCP after `tcp_offset`. Local `+Z` points from the
+    torch body toward the workpiece. The torch is rotationally symmetric
+    about `+Z`; spin about `+Z` is still sampled.
+  - The reference at zero angles is `-N`, straight into the workpiece.
+  - Work angle is the signed angle from `-N` toward `+L` in the plane
+    perpendicular to `T`.
+  - Travel angle is the signed angle from `-N` toward `+T` in the plane
+    perpendicular to `L`.
+  - The axis for angles `a` and `b` is proportional to
+    `-N + tan(a) L + tan(b) T`; both angles must stay inside (-90, 90) degrees.
+  - Reversing the waypoint order reverses `T` and `L`, so the same signed
+    work and travel angles mirror the tool about `N`.
+- **Scenario settings.** A `process:` block needs `type: welding` and
+`surface_normal` (one vector or one per waypoint). Give either:
+  - `work_angle_deg` and `travel_angle_deg` as the nominal desired angles, or
+  - `seam.torch_axis` as the explicit desired torch axis (one vector or one
+    per waypoint).
+
+  In both cases `work_angle_tolerance_deg`, `travel_angle_tolerance_deg` and
+  optional `angle_step_deg` configure the symmetric windows. Omitting a
+  tolerance means zero tolerance; omitting `angle_step_deg` samples the
+  nominal angle and both tolerance bounds. Supplying both nominal angles and
+  `seam.torch_axis` is an error, not a silent override.
+- **Where it is evaluated.** Candidate tool axes are generated for every
+waypoint, so the grid, path solver, dense validation and robustness trials
+all use the process limits. After IK, the actual TCP `+Z` axis from forward
+kinematics is checked at every waypoint. A failure uses reason `orientation`;
+robustness maps it to category `orientation_failure`, and the shared outcome
+label set gains `orientation_failure`. The examples are
+`scenarios/welding_seam.yaml` (2 of 3 feasible) and
+`scenarios/welding_orientation_failure.yaml` (1 of 2 feasible).
+- **Limits.** Angular tolerances are sampled on a finite grid, never a
+continuous guarantee. Numerical slack of 0.0001 degree absorbs IK rotation
+residual on a tolerance boundary without changing any practical limit. Only
+orientation is gated: stand-off distance, torch geometry, heat input, weld
+quality and industrial welding standards are not validated. The examples use
+synthetic geometry and one robot. Do not describe a pass as industrial
+welding validation.
+- **Future processes.** The same interface can support other manufacturing
+processes without changing FK/IK, joint limits, path continuity, collision,
+placement or robustness:
+  - **Painting:** add a painting constraint with a stand-off distance from
+    `positions` and the tool tip, and a spray-axis orientation tolerance. The
+    existing seam normal can define the surface to spray; the position check
+    becomes a first-class requirement instead of being ignored.
+  - **Drilling:** add a drilling constraint that aligns the tool axis with a
+    hole axis (workpiece normal) within an angular tolerance and checks the
+    approach direction so the tool enters from free space.
+  - **Cutting:** add a cutting constraint with tool orientation limits and a
+    stand-off interval from the cut surface. It can reuse the same normal and
+    tangent frame and sampled candidate axes.
+
+  Each future process needs one class implementing the interface and one
+  scenario parser branch for its `process.type`; the robotics engine stays
+  unchanged. Do not add those processes until they can be tested and
+documented with the same honesty about sampling and validation.
 

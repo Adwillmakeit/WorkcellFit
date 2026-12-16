@@ -10,9 +10,11 @@ the base poses that pass every waypoint without a large joint jump between
 them. It also moves the base and part a little, re-runs the check, and reports
 how often the placement still works.
 
-The tool is a **screening aid**. It checks kinematics, plus sampled collision
-against convex hulls and boxes. It does not check work angles, cycle time or
-safety, and collision results are sampled, not continuous.
+The tool is a **screening aid**. It checks kinematics, optional sampled
+collision against convex hulls and boxes, and optional welding orientation
+constraints. It does not check cycle time or safety. Collision and process
+tolerances are sampled, not continuous, and the welding checks are not
+industrial welding validation.
 
 ## Status
 
@@ -26,7 +28,7 @@ safety, and collision results are sampled, not continuous.
 | Dense continuity re-check and tool-deviation report | Partially implemented |
 | Monte Carlo robustness with a 95% interval and optional sampled collision | Partially implemented |
 | Collision screening (convex hulls, boxes, sampled path) | Implemented; distance checked against analytic cases and Python-FCL |
-| Work-angle / travel-angle cone | Unimplemented |
+| Welding work-angle / travel-angle constraints | Implemented; sampled angular grid, not industrial welding validation |
 | Reachability map, optimizer, second robot | Unimplemented |
 | FK/IK against an independent oracle | Unverified |
 | Local web viewer | Partially implemented |
@@ -109,6 +111,15 @@ seam:
   torch_axis: [0.0, 0.0, -1.0]
   spin_samples: 6
 
+process:                # optional process-specific constraints
+  type: welding
+  surface_normal: [0.0, 0.0, 1.0]   # outward normal, part frame
+  work_angle_deg: 10.0
+  travel_angle_deg: 10.0
+  work_angle_tolerance_deg: 3.0
+  travel_angle_tolerance_deg: 3.0
+  angle_step_deg: 3.0
+
 search:                 # base-pose grid
   x_m: [-0.10, 0.10]
   y_m: [-0.10, 0.10]
@@ -137,12 +148,26 @@ Unknown keys are rejected, so a typo cannot silently change a result. The
 `robustness` and `validation` blocks need a `path` block, because both re-run
 the path-continuous check.
 
+The `process` block is optional. With `type: welding`, give either nominal
+`work_angle_deg` and `travel_angle_deg`, or an explicit desired torch axis in
+`seam.torch_axis` (one vector or one per waypoint). Do not give both. Angular
+tolerances are symmetric half-widths around the desired axis. Tool `+Z` is the
+TCP pointing direction; surface normal is the outward normal, projected
+perpendicular to the seam travel tangent. Exact signs and formulas are in
+`PROJECT.md` section 16.15 and in each exported `process.conventions` block.
+
 ## What is checked, and how well
 
 - **Reach and joint limits.** A waypoint passes when one sampled torch frame has
   an IK solution inside the joint limits, with a 5% margin by default.
 - **Path continuity.** A placement passes only when every waypoint connects to
   the next without a joint jump larger than `max_joint_jump_deg`.
+- **Welding orientation.** When `process.type: welding` is set, each waypoint
+  offers sampled tool axes inside the work-angle and travel-angle limits. The
+  grid, path solver, dense validation and robustness all use these limits, and
+  the actual TCP axis from forward kinematics is checked at every waypoint.
+  A mismatch is reported as failure reason `orientation` (outcome label
+  `orientation_failure`, robustness category `orientation_failure`).
 - **Dense continuity.** Up to `validation.max_placements` feasible placements
   are checked again on a seam with `dense_factor - 1` extra waypoints per
   segment. The report gives the number of tested placements and the factor; it
@@ -155,7 +180,8 @@ the path-continuous check.
   also runs the sampled collision check; `robustness.collision: false` keeps a
   kinematic-only comparison. Each failed trial is put in one category
   (`kinematic_failure`, `joint_limit_failure`, `path_discontinuity`,
-  `collision_failure`, `evaluation_error`) by its first blocking reason. The
+  `orientation_failure`, `collision_failure`, `evaluation_error`) by its first
+  blocking reason. The
   report gives the observed success rate, the category counts and a 95% Wilson
   interval. The interval assumes independent trials, so it is approximate;
   the threshold is an acceptance rule, not a guarantee. The JSON and CSV
@@ -165,8 +191,12 @@ the path-continuous check.
 Limits that matter:
 
 - Collision is sampled at the stated settings, and the geometry is simplified. A "feasible" path can still pass through a fixture that a sample or a hull misses. A scenario without a `collision` block does not check collision at all.
-- The free spin of the torch is sampled on a finite grid. A missing path means
-  "no path at this spin resolution", not "no physical path".
+- The free spin of the torch and the welding angular tolerances are sampled
+  on finite grids. A missing path or orientation failure means "not found at
+  this sampling resolution", not "no physical path".
+- The welding constraint gates orientation only. It does not check stand-off,
+  torch geometry, heat input, weld quality or a welding code. It is not
+  industrial welding validation.
 - IK is numerical (damped least squares with restarts). A failure means no
   solution was found, not that none exists.
 - The dense check is sampled too. It reduces the chance of a missed
@@ -217,7 +247,8 @@ workcellfit/
   robots/       joint model, URDF and XACRO loading, robot catalog
   kinematics/   forward kinematics, Jacobian, DLS inverse kinematics, manipulability
   placement/    per-waypoint feasibility, base grid
-  tasks/        seam and free-spin sampling
+  tasks/        seam, candidate frames and free-spin sampling
+  processes/    small process interface and welding angle constraints
   pathik.py     layered graph + dynamic programming
   validation.py dense re-check and tool deviation
   robustness.py Monte Carlo re-check, optional collision and interval

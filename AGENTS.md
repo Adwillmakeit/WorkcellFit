@@ -50,7 +50,8 @@ workcellfit/
   robots/             joint model, URDF parser, XACRO expander, robot catalog
   kinematics/         forward kinematics, geometric Jacobian, DLS inverse
                       kinematics, manipulability
-  tasks/              seam representation and free-spin frame sampling
+  tasks/              seam representation, candidate frames and free-spin sampling
+  processes/          small process interface and welding work/travel-angle constraints
   placement/          per-waypoint feasibility, joint margin, base grid search
   collision/          convex hulls, GJK, box obstacles, sampled path checks
   pathik.py           path-continuous IK: layered graph and dynamic programming
@@ -74,9 +75,12 @@ BENCHMARKS.md         measured runs, settings, runtimes and manual browser rows
    `RobotModel`.
 3. `placement.grid` generates base poses. Each pose is checked either per
    waypoint (`placement.feasibility`) or as a continuous path (`pathik`).
+   When a `process` block is present, `tasks.seam` asks the process constraint
+   for acceptable tool axes and validates actual TCP orientations at every
+   waypoint. The core engine does not import welding code.
 4. Optional stages: `robustness` perturbs the poses and re-runs the path
-   check, with optional collision; `validation` densifies the seam and re-runs
-   the path check.
+   check, with optional collision; `validation` densifies the seam (keeping the
+   process constraint) and re-runs the path check.
 5. `cli.py` prints the summary and `export.py` writes JSON and CSV.
 
 The base pose search is exhaustive on a grid. There is no optimizer and no
@@ -100,13 +104,20 @@ Present and tested:
 - Preliminary robustness with a 95% Wilson interval, failure categories and
   optional sampled collision per trial. Collision is still sampled, not
   continuous.
+- Welding process constraints: configurable work-angle and travel-angle
+  limits, desired torch axis, angular tolerances and `orientation` failures.
+  The conventions are in `processes/welding.py` and `PROJECT.md` 16.15.
 - YAML scenarios, JSON and CSV export, CLI.
 
 Not present:
 
 - Collision results are sampled, not continuous. Convex hulls and box
   fixtures are simplified; the method is not industrially validated.
-- Work-angle and travel-angle cones; the torch axis is fixed.
+- Welding orientation limits are sampled on a finite angular grid, not
+  continuous. Only tool orientation is gated; stand-off and weld quality are
+  not checked. WorkcellFit has no industrial welding validation.
+- Painting, drilling and cutting constraints are not implemented; only the
+  `processes/base.py` interface is ready for them.
 - Reachability map, optimizer, second robot, failure explanations,
   benchmark suite, cycle time.
 - An independent FK/IK oracle. `roboticstoolbox-python` is an optional
@@ -166,8 +177,11 @@ feature.
   refinement can reach 0.01 rad near obstacles, but a thin obstacle can still
   sit between two samples. `max_samples` can make the step coarser than the
   wanted resolution on a long move.
-- The free spin of the torch is sampled on a finite grid. A missing path is
-  "no path at this spin resolution".
+- The free spin of the torch and the process angular tolerance are sampled on
+  finite grids. A missing path is "no path at this sampling resolution".
+- A process orientation failure means no process-valid tool frame was found
+  within the sampled grid and IK restarts. It is not a proof that no physical
+  orientation exists.
 - IK is numerical. A failure means no solution was found.
 - The dense check and the robustness test are sampled, not proofs.
 - The robustness threshold is an acceptance rule, not a guarantee. The

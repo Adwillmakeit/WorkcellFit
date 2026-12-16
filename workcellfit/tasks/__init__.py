@@ -1,4 +1,4 @@
-"""Task models: seams, target frames and (later) tolerance cones."""
+"""Task models: seams, target frames and process candidate axes."""
 
 from workcellfit.tasks.seam import Seam
 

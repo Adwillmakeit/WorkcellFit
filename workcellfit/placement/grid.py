@@ -94,6 +94,7 @@ def iter_placements(
     fixes the IK restart stream, so the same search is reproducible.
     """
     targets = seam.frames(part_pose)
+    tool_validator = seam.tool_frame_validator(part_pose)
     rng = np.random.default_rng(seed)
     for base_pose in grid.poses():
         yield evaluate_targets(
@@ -107,6 +108,7 @@ def iter_placements(
             stop_at_first_failure=stop_at_first_failure,
             collision_checker=collision_checker,
             collision_settings=collision_settings,
+            tool_validator=tool_validator,
         )
 
 

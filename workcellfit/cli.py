@@ -336,6 +336,8 @@ def main(argv: list[str] | None = None) -> int:
 
     feasible = sum(result.feasible for result in results)
     print(f"Scenario: {scenario.name} ({scenario.robot})")
+    if scenario.process is not None:
+        print(f"Process: {scenario.process.name} ({scenario.process.summary()})")
     print(f"Candidates: {len(results)}   Feasible: {feasible}")
     best = _best(results)
     if best is not None:
@@ -368,6 +370,11 @@ def main(argv: list[str] | None = None) -> int:
     if scenario.collision is not None:
         settings = _path_check_settings(scenario)
         print(f"Collision sampling: {settings.describe()}.")
+    if scenario.process is not None:
+        print(
+            "Process orientation is checked at every waypoint on sampled candidate "
+            "axes. This is not industrial welding validation."
+        )
 
     comparison = None
     if scenario.robustness is not None:

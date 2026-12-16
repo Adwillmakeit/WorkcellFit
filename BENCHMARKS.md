@@ -9,9 +9,10 @@ A benchmark shows what the code did on one machine. It is not a guarantee for
 another cell, robot or computer. Collision results are sampled, never
 continuous.
 
-**Commit:** `c81eac5` (collision-enabled robustness) on top of `e8dba7a`
-(collision validation) and `87c697d` (adaptive sampling). Each benchmark record
-names the commit it was measured on.
+**Commit:** welding process constraints (see the commit recorded below) on top
+of `c81eac5` (collision-enabled robustness), `e8dba7a` (collision validation)
+and `87c697d` (adaptive sampling). Each benchmark record names the commit it
+was measured on.
 
 **Environment:** Windows 11, Git Bash, Python 3.11.9, numpy 2.4.6, scipy
 1.17.1, PyYAML 6.0.4, pytest 9.2.0. Runtimes include Python start-up. A rerun
@@ -32,7 +33,10 @@ installed in a separate environment and never in the project environment.
   `joint_limit_failure`, `path_discontinuity`, `collision_failure`,
   `evaluation_error`.
 - One outcome label set shared by the grid, the JSON/CSV export and the page:
-  `feasible`, `kinematic_failure`, `collision_failure`, `unevaluated`.
+  `feasible`, `kinematic_failure`, `collision_failure`, `orientation_failure`,
+  `unevaluated`.
+- Welding work-angle and travel-angle constraints with explicit frame
+  conventions, sampled angular tolerances and `orientation` failures.
 
 ## 2. Reproducible scenarios
 
@@ -50,11 +54,15 @@ Run any row with:
 | `robust_path_seam.yaml` | `87c697d` | 1 | 1 | 0 | none | 4.77 s | 5 robustness trials |
 | `robust_compare.yaml` | `87c697d` | 3 | 3 | 0 | none | 5.24 s | 3 trials on 3 placements |
 | `robust_collision_demo.yaml` | `c81eac5` | 3 | 1 | 2 | 2 collision | 240 s | 100 robustness trials; 39 collision failures; see section 6 |
+| `welding_seam.yaml` | welding commit | 3 | 2 | 1 | 1 orientation | 26.1 s | work 10 +/- 3, travel 10 +/- 3, step 3, spin 4; see section 7 |
+| `welding_orientation_failure.yaml` | welding commit | 2 | 1 | 1 | 1 orientation | 14.8 s | desired axis from seam, tolerances +/- 2, step 2, spin 2; see section 7 |
 
-The failure categories in the whole engine are the four outcome labels plus
-the failure reasons `unreachable`, `joint_limit`, `collision` and
-`discontinuous`. These five example scenarios have no failures; the failure
-paths are exercised by the unit tests and by the demonstrations below.
+The failure categories in the whole engine are the outcome labels
+(`feasible`, `kinematic_failure`, `collision_failure`, `orientation_failure`,
+`unevaluated`) plus the failure reasons `unreachable`, `joint_limit`,
+`collision`, `discontinuous` and `orientation`. The first six example scenarios
+above have no failures; the failure paths are exercised by the unit tests and
+by the demonstrations below.
 
 ### Details
 
@@ -352,7 +360,88 @@ the other four categories stay at zero.
   so base perturbations now affect collision. Earlier records in this file used
   the identity base pose or no collision, so they are not affected.
 
-## 7. Grid and page: manually observed
+## 7. Welding process constraints: analytic checks and examples
+
+This section measures the welding process constraint added in the welding
+commit. It is a correctness and screening record, **not** industrial welding
+validation.
+
+### Method
+
+- `processes/base.py` defines the small process interface. The core engine
+  supplies seam positions, travel tangents, outward surface normals and the
+  TCP frame. The welding constraint supplies sampled acceptable tool `+Z` axes
+  and checks actual tool `+Z` axes from forward kinematics.
+- Conventions are in `workcellfit/processes/welding.py` and `PROJECT.md`
+  section 16.15. Work angle is measured from `-N` toward `L = N x T` in the
+  plane perpendicular to the seam tangent. Travel angle is measured from `-N`
+  toward the travel tangent `T` in the plane perpendicular to `L`.
+- `tests/test_process_welding.py` has 23 tests. The expected axes and angles
+  for the analytic cases are calculated directly in the test from the
+  documented formulas; they do not call the production angle helpers.
+
+| Analytic case | What it verifies |
+| --- | --- |
+| Zero angles | Tool `+Z` is exactly `-N` |
+| Work angle alone | Analytic transverse-plane vector `(0, sin a, -cos a)` and round trip |
+| Travel angle alone | Analytic longitudinal vector and both sign directions |
+| Combined angles | Documented `-N + tan(a)L + tan(b)T` formula and round trip |
+| Surface normal projection | Orthonormal right-handed `(T, L, N)`, `L = N x T`, determinant +1; parallel normal rejected |
+| Part-pose transform | Positions and tool axes transform rigidly; spin changes x/y but not tool `+Z` |
+| Reversed seam | `T` and `L` reverse; a narrow reversed limit rejects the forward torch axis |
+| Tolerance boundaries | Exact boundary passes; just inside passes; outside by 0.001 degree fails with `orientation` |
+| Candidate grid | Nominal and tolerance levels are generated; every candidate passes the check |
+| Valid and invalid orientations | Straight-in passes; pointing away or wrong tilt gives a clear `orientation` violation |
+| Full path and middle waypoint | Full path passes; a corrupted middle pose is located at waypoint index 1; the solver rejects an orientation violation at the middle waypoint |
+| Failure classification | Vertical torch baseline passes, 45 degree travel-angle limit fails as `orientation`; no-process legacy behavior is unchanged |
+| Dense and export integration | Dense seam keeps the process; JSON/CSV include configuration, conventions, checked/not-checked and process columns |
+
+### Example runs
+
+Run either scenario with:
+
+```bash
+./.venv/Scripts/python -m workcellfit scenarios/<name>.yaml --out results/bench
+```
+
+| Scenario | Settings | Candidates | Feasible | Orientation failures | Wall time |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `welding_seam.yaml` | Work 10 +/- 3 deg, travel 10 +/- 3 deg, step 3 deg, 4 spin samples, 2 waypoints, path restarts 2 | 3 | 2 | 1 | 26.1 s |
+| `welding_orientation_failure.yaml` | Explicit torch axis about work 30 deg / travel 20 deg, tolerances +/- 2 deg, step 2 deg, 2 spin samples, 2 waypoints, path restarts 2 | 2 | 1 | 1 | 14.8 s |
+
+Grid details:
+
+- `welding_seam.yaml`: x = 0.00 m feasible, x = 0.15 m feasible, x = 0.30 m
+  `orientation_failure` at waypoint 0. Best minimum manipulability 0.1300.
+- `welding_orientation_failure.yaml`: x = 0.00 m feasible, x = 0.45 m
+  `orientation_failure` at waypoint 0. Best minimum manipulability 0.1049.
+- Both scenarios have collision disabled, path continuity enabled and the
+  samples listed above. The JSON `checked` list names work angle, travel angle,
+  torch orientation and path continuity. `not_checked` names collision,
+  `continuous_orientation_guarantee` and `industrial_welding_validation`.
+
+### What the numbers mean and do not mean
+
+- **Meaning of a pass:** at every seam waypoint, at least one sampled tool
+  orientation inside the angular window has an IK solution and the chosen path
+  stays within the joint-jump limit. A failure reason `orientation` means no
+  process-valid sampled frame was reached at that waypoint.
+- **Sampling:** the angular tolerance is a finite grid. `angle_step_deg` sets
+  the spacing; without it the nominal and both bounds are sampled. A finer
+  grid can find a path a coarse grid misses and costs more runtime. This is not
+  continuous orientation coverage.
+- **Numerical boundary slack:** 0.0001 degree absorbs IK rotation residual on
+  an exact tolerance boundary. It is far below a practical welding tolerance.
+- **Runtime:** these are machine-specific wall times on the development
+  machine. The failure cases cost more because all sampled orientations are
+  tried before the waypoint is rejected.
+- **Scope:** the examples use synthetic flat-plate geometry, one robot, one
+  base grid and no collision. They do not validate torch hardware, stand-off,
+  heat input, weld quality, distortion, weld procedure or safety.
+- **Not a guarantee:** results are a screening aid. Do not present these
+  numbers as industrial welding validation.
+
+## 8. Grid and page: manually observed
 
 These two results were made by hand in Chromium on commit `9746467` plus the
 adaptive sampling change before it was committed as `87c697d`. They were **not** produced by an automated benchmark,
@@ -366,7 +455,7 @@ and there is no script that reproduces them exactly.
 The second row is the improved sampling shown in the existing page. The API
 returned the same data, so the label is not a separate drawing.
 
-## 8. Known limitations
+## 9. Known limitations
 
 - Every collision result is sampled. A thin obstacle can sit between two
   checked states. Adaptive refinement reduces this risk; it does not remove it.
@@ -385,12 +474,15 @@ returned the same data, so the label is not a separate drawing.
 - The collision *arithmetic* is cross-checked against Python-FCL and against
   analytic formulas. The hull approximation, the URDF data and the kinematics
   are not validated by that cross-check.
+- Welding orientation limits are sampled and gate orientation only. Stand-off,
+  torch geometry, heat input and weld quality are not checked; no industrial
+  welding validation was done.
 - There is still no independent FK/IK oracle and no CI run, because no remote
   exists.
 - These numbers are for one robot, one machine and synthetic geometry. They
   are not an industrial validation and not a safety claim.
 
-## 9. What is not measured
+## 10. What is not measured
 
 - Clearance accuracy against real CAD meshes, as opposed to convex hulls of
   those meshes.
@@ -401,3 +493,8 @@ returned the same data, so the label is not a separate drawing.
   additional fixtures.
 - Penetration depth. WorkcellFit reports zero for every overlap; FCL's
   negative depth is clamped away on purpose.
+- Welding angle limits against a real torch, a real weld procedure or a
+  validated offline programming tool. No welding standard or cell data was
+  used.
+- A sensitivity sweep of angular `angle_step_deg` and `spin_samples` for the
+  welding examples.

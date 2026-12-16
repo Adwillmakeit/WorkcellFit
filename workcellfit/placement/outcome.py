@@ -4,11 +4,13 @@ The web grid paints one colour per cell and the JSON/CSV export writes one row
 per candidate. Both must mean the same thing, so both use
 :func:`placement_status` and :func:`cell_status` from here.
 
-Four states are enough:
+The labels cover every result:
 
 - ``feasible``: the result passes every check that was run.
 - ``collision_failure``: the result is blocked by a collision (at a waypoint,
   or between two waypoints on a path).
+- ``orientation_failure``: the result is blocked by a process orientation
+  requirement, such as a work-angle or travel-angle limit.
 - ``kinematic_failure``: the result is blocked by reach, joint limits or a
   joint jump.
 - ``unevaluated``: no result yet. Only the live grid has this state; an export
@@ -22,10 +24,18 @@ from typing import Iterable
 FEASIBLE = "feasible"
 KINEMATIC_FAILURE = "kinematic_failure"
 COLLISION_FAILURE = "collision_failure"
+ORIENTATION_FAILURE = "orientation_failure"
 UNEVALUATED = "unevaluated"
 
-STATUSES = (FEASIBLE, KINEMATIC_FAILURE, COLLISION_FAILURE, UNEVALUATED)
+STATUSES = (
+    FEASIBLE,
+    KINEMATIC_FAILURE,
+    COLLISION_FAILURE,
+    ORIENTATION_FAILURE,
+    UNEVALUATED,
+)
 COLLISION_REASON = "collision"
+ORIENTATION_REASON = "orientation"
 
 
 def placement_status(result) -> str:
@@ -46,6 +56,8 @@ def placement_status(result) -> str:
         return COLLISION_FAILURE
     if not failures and collisions:
         return COLLISION_FAILURE
+    if ORIENTATION_REASON in reasons:
+        return ORIENTATION_FAILURE
     return KINEMATIC_FAILURE
 
 
@@ -63,6 +75,8 @@ def cell_status(statuses: Iterable[str]) -> str:
         return FEASIBLE
     if COLLISION_FAILURE in seen:
         return COLLISION_FAILURE
+    if ORIENTATION_FAILURE in seen:
+        return ORIENTATION_FAILURE
     if KINEMATIC_FAILURE in seen:
         return KINEMATIC_FAILURE
     return UNEVALUATED

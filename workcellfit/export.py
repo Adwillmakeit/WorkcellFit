@@ -19,14 +19,25 @@ from pathlib import Path
 from workcellfit.placement import PlacementResult
 from workcellfit.placement.outcome import placement_status
 from workcellfit.robustness import (
-    COLLISION_LABEL,
     FAILURE_CATEGORIES,
-    PRELIMINARY_LABEL,
     STATISTICAL_NOTE,
     PlacementComparison,
 )
 from workcellfit.scenario import Scenario
 from workcellfit.validation import DENSE_LABEL, DENSE_NOTE, DenseValidation
+
+PROCESS_CSV_FIELDS = (
+    "process_enabled",
+    "process_type",
+    "process_summary",
+    "process_surface_normal",
+    "process_desired_orientation_source",
+    "process_work_angle_deg",
+    "process_travel_angle_deg",
+    "process_work_angle_tolerance_deg",
+    "process_travel_angle_tolerance_deg",
+    "process_angle_step_deg",
+)
 
 CSV_FIELDS = (
     "index",
@@ -48,6 +59,7 @@ CSV_FIELDS = (
     "collision_refined_samples",
     "min_clearance_m",
     "closest_pair",
+    *PROCESS_CSV_FIELDS,
     "collision_enabled",
     "collision_self_collision",
     "collision_fixtures",
@@ -97,10 +109,13 @@ ROBUSTNESS_CSV_FIELDS = (
     "joint_limit_failure_pct",
     "path_discontinuity_failures",
     "path_discontinuity_pct",
+    "orientation_failures",
+    "orientation_failure_pct",
     "collision_failures",
     "collision_failure_pct",
     "evaluation_error_failures",
     "evaluation_error_pct",
+    *PROCESS_CSV_FIELDS,
     *COLLISION_CONFIG_CSV_FIELDS,
 )
 
@@ -113,6 +128,10 @@ _CATEGORY_COLUMNS = {
     "path_discontinuity": (
         "path_discontinuity_failures",
         "path_discontinuity_pct",
+    ),
+    "orientation_failure": (
+        "orientation_failures",
+        "orientation_failure_pct",
     ),
     "collision_failure": (
         "collision_failures",
@@ -208,6 +227,71 @@ def _ranges_record(ranges) -> dict:
     return {
         "xyz_m": [list(pair) for pair in ranges.xyz_m],
         "rpy_deg": [list(pair) for pair in ranges.rpy_deg],
+    }
+
+
+def process_document(scenario: Scenario) -> dict:
+    """The scenario process constraint, its conventions and whether it is on."""
+    process = scenario.process
+    if process is None:
+        return {
+            "enabled": False,
+            "type": None,
+            "failure_reason": None,
+            "configuration": None,
+            "conventions": None,
+            "summary": None,
+            "note": "No process-specific orientation constraint is active.",
+        }
+    config = dict(process.describe())
+    config["desired_orientation_source"] = (
+        "seam.torch_axis"
+        if scenario.seam.desired_axis_explicit
+        else "nominal_work_and_travel_angles"
+    )
+    if scenario.seam.surface_normal is not None:
+        config["surface_normal"] = [
+            [round(float(value), 6) for value in normal]
+            for normal in scenario.seam.surface_normal
+        ]
+    if scenario.seam.torch_axis is not None:
+        config["desired_torch_axis"] = [
+            [round(float(value), 6) for value in axis]
+            for axis in scenario.seam.torch_axis
+        ]
+    return {
+        "enabled": True,
+        "type": process.name,
+        "failure_reason": process.failure_reason,
+        "configuration": config,
+        "conventions": process.conventions(),
+        "summary": process.summary(),
+        "note": (
+            "Orientation constraints are checked at every seam waypoint on the "
+            "sampled candidate axes. This is not industrial welding validation."
+        ),
+    }
+
+
+def _process_csv_fields(process: dict) -> dict:
+    """Flat process configuration columns for a CSV row."""
+    config = process.get("configuration") or {}
+    normals = config.get("surface_normal")
+    return {
+        "process_enabled": process.get("enabled"),
+        "process_type": process.get("type"),
+        "process_summary": process.get("summary"),
+        "process_surface_normal": (
+            json.dumps(normals, sort_keys=True) if normals else ""
+        ),
+        "process_desired_orientation_source": config.get(
+            "desired_orientation_source"
+        ),
+        "process_work_angle_deg": config.get("work_angle_deg"),
+        "process_travel_angle_deg": config.get("travel_angle_deg"),
+        "process_work_angle_tolerance_deg": config.get("work_tolerance_deg"),
+        "process_travel_angle_tolerance_deg": config.get("travel_tolerance_deg"),
+        "process_angle_step_deg": config.get("angle_step_deg"),
     }
 
 
@@ -329,6 +413,7 @@ def robustness_document(comparison: PlacementComparison) -> dict:
                     report.failure_categories, report.trials
                 ),
                 "collision_enabled": report.collision_enabled,
+                "process_enabled": report.process_enabled,
                 "collision_sampling": _sampling_record(report.collision_settings),
                 "collision_samples": report.collision_samples,
                 "collision_refined_samples": report.collision_refined_samples,
@@ -337,9 +422,8 @@ def robustness_document(comparison: PlacementComparison) -> dict:
                 "label": report.label,
             }
         )
-    label = COLLISION_LABEL if collision_enabled else PRELIMINARY_LABEL
     return {
-        "label": label,
+        "label": comparison.label,
         "statistical_note": STATISTICAL_NOTE,
         "confidence_level": 0.95,
         "seed": settings.seed,
@@ -348,6 +432,7 @@ def robustness_document(comparison: PlacementComparison) -> dict:
         "base_ranges": _ranges_record(settings.base),
         "part_ranges": _ranges_record(settings.part),
         "collision_enabled": collision_enabled,
+        "process_enabled": comparison.process_enabled,
         "collision_sampling": _sampling_record(collision_settings),
         "collision_samples": comparison.collision_samples,
         "collision_refined_samples": comparison.collision_refined_samples,
@@ -455,7 +540,13 @@ def results_document(
         not_checked.append("continuous_collision_guarantee")
     else:
         not_checked.append("collision")
-    not_checked.append("work_angle_cone")
+    if scenario.process is not None:
+        checked.extend(["work_angle", "travel_angle", "torch_orientation"])
+        not_checked.extend(
+            ["continuous_orientation_guarantee", "industrial_welding_validation"]
+        )
+    else:
+        not_checked.append("work_angle_cone")
     if scenario.path is not None:
         checked.append("path_continuity")
     if comparison is not None:
@@ -493,6 +584,7 @@ def results_document(
         },
         "results": records,
         "collision": collision_document(scenario),
+        "process": process_document(scenario),
     }
     if scenario.collision is not None:
         document["collision_sampling"] = {
@@ -553,10 +645,11 @@ def write_results(
 
     csv_path = directory / f"{scenario.name}.csv"
     collision_csv = _collision_csv_fields(document["collision"])
+    process_csv = _process_csv_fields(document["process"])
     _write_csv(
         csv_path,
         CSV_FIELDS,
-        [{**record, **collision_csv} for record in document["results"]],
+        [{**record, **process_csv, **collision_csv} for record in document["results"]],
     )
 
     paths = [json_path, csv_path]
@@ -570,6 +663,7 @@ def write_results(
                 **record,
                 "ci_low": interval["low"],
                 "ci_high": interval["high"],
+                **process_csv,
                 **collision_csv,
                 "collision_enabled": record["collision_enabled"],
             }

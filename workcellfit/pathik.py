@@ -46,6 +46,7 @@ from workcellfit.kinematics.manipulability import yoshikawa
 from workcellfit.placement.feasibility import (
     DISCONTINUOUS,
     JOINT_LIMIT,
+    ORIENTATION,
     UNREACHABLE,
     PlacementCriteria,
     WaypointFailure,
@@ -93,6 +94,8 @@ class PathResult:
     @property
     def feasible(self) -> bool:
         if self.collision_checked and self.collisions:
+            return False
+        if self.failures:
             return False
         return (
             self.continuous
@@ -145,6 +148,7 @@ def _layer(
     wrap: np.ndarray,
     collision_checker=None,
     base_pose=None,
+    process_active: bool = False,
 ) -> tuple[list[np.ndarray], bool, bool, list[str]]:
     """Distinct valid solutions found at one waypoint, and whether some missed the margin.
 
@@ -255,6 +259,8 @@ def solve_path(
     seeds_per_layer: int = 2,
     collision_checker=None,
     collision_settings: PathCheckSettings | None = None,
+    tool_validator=None,
+    process_active: bool = False,
 ) -> PathResult:
     """Find the cheapest continuous chain of IK solutions through ``targets``.
 
@@ -310,13 +316,21 @@ def solve_path(
             wrap=wrap,
             collision_checker=collision_checker,
             base_pose=base_pose,
+            process_active=process_active,
         )
         early_collisions.extend(layer_collisions)
         if not solutions:
             if collision_limited and not limited:
                 reason = "collision"
+            elif limited:
+                reason = JOINT_LIMIT
+            elif collision_limited:
+                reason = "collision"
+            elif process_active:
+                # Only process-valid tool frames were offered at this waypoint.
+                reason = ORIENTATION
             else:
-                reason = JOINT_LIMIT if limited else ("collision" if collision_limited else UNREACHABLE)
+                reason = UNREACHABLE
             return PathResult(
                 base_pose=base_pose,
                 pass_rate=index / len(targets),
@@ -373,6 +387,31 @@ def solve_path(
         position = int(parents[index][position])
         q_path.append(layers[index - 1][position])
     q_path.reverse()
+
+    if tool_validator is not None:
+        states = [forward_kinematics(model, q, tcp_offset) for q in q_path]
+        tool_poses = np.array([base_pose @ state.tcp for state in states])
+        violations = tool_validator(tool_poses)
+        if violations:
+            first_reason: dict[int, str] = {}
+            for violation in violations:
+                first_reason.setdefault(int(violation.index), violation.reason)
+            failures = tuple(
+                WaypointFailure(index, first_reason[index])
+                for index in sorted(first_reason)
+            )
+            return PathResult(
+                base_pose=base_pose,
+                pass_rate=(len(q_path) - len(failures)) / len(q_path),
+                failures=failures,
+                q_path=None,
+                max_joint_step=None,
+                reach_margin=None,
+                joint_margin=None,
+                min_manipulability=None,
+                required_pass_rate=criteria.required_waypoint_pass_rate,
+                collision_checked=collision_checked,
+            )
 
     reach_margin, limit_margin, manipulability, max_step = _reached_metrics(
         model, q_path, tcp_offset
@@ -458,4 +497,6 @@ def evaluate_path(
         seeds_per_layer=seeds_per_layer,
         collision_checker=collision_checker,
         collision_settings=collision_settings,
+        tool_validator=seam.tool_frame_validator(part_pose),
+        process_active=seam.process is not None,
     )

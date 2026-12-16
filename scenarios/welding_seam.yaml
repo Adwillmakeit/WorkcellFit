@@ -1,0 +1,46 @@
+# Flat-plate welding seam with work-angle and travel-angle limits.
+# Run: python -m workcellfit scenarios/welding_seam.yaml --out results
+#
+# Conventions (part frame):
+#   surface_normal [0, 0, 1] points out of the plate.
+#   Seam travel direction is +X (first waypoint to second).
+#   Tool +Z points from the torch body toward the workpiece.
+#   Positive work angle tilts toward L = N x T = +Y.
+#   Positive travel angle tilts toward +X (the travel direction).
+#
+# The angles and tolerances are example values, not welding-code values.
+name: welding_seam
+robot: ur10e
+
+tool:
+  tcp_offset_m: [0.0, 0.0, 0.0]
+
+seam:
+  waypoints_m:
+    - [0.45, 0.00, 0.50]
+    - [0.60, 0.00, 0.50]
+  spin_samples: 4
+
+process:
+  type: welding
+  surface_normal: [0.0, 0.0, 1.0]
+  work_angle_deg: 10.0
+  travel_angle_deg: 10.0
+  work_angle_tolerance_deg: 3.0
+  travel_angle_tolerance_deg: 3.0
+  angle_step_deg: 3.0
+
+search:
+  x_m: [0.00, 0.30]
+  y_m: [0.00, 0.00]
+  z_m: [0.00, 0.00]
+  yaw_deg: [0.00, 0.00]
+  step_m: 0.15
+
+path:
+  max_joint_jump_deg: 40.0
+  seeds_per_layer: 2
+
+run:
+  seed: 0
+  restarts: 2
