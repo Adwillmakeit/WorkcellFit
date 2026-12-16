@@ -107,11 +107,15 @@ def test_cli_exports_the_robustness_report(tmp_path, capsys):
     assert "preliminary kinematic robustness only" in printed
     assert "Threshold: 90%" in printed
     assert "Seed: 5" in printed
+    assert "Collision: disabled" in printed
     assert "Collision is not checked." in printed
 
     document = json.loads((out / "tiny_robust.json").read_text(encoding="utf-8"))
     robustness = document["robustness"]
     assert robustness["label"] == "preliminary kinematic robustness only"
+    assert robustness["collision_enabled"] is False
+    assert robustness["collision_sampling"] is None
+    assert document["collision"]["enabled"] is False
     assert robustness["seed"] == 5  # follows the --seed override
     assert robustness["trials"] == 2
     assert robustness["required_success_rate"] == 0.9
@@ -138,12 +142,124 @@ def test_cli_exports_the_robustness_report(tmp_path, capsys):
     assert rows[0]["seed"] == "5"
     assert rows[0]["verdict"] == placement["verdict"]
     assert rows[0]["ci_low"] != "" and rows[0]["ci_high"] != ""
+    assert rows[0]["collision_enabled"] == "false"
+    assert rows[0]["collision_failure_pct"] != ""
 
     second = tmp_path / "second"
     assert main([str(path), "--out", str(second), "--seed", "5"]) == 0
     first_document = strip_runtime(json.loads((out / "tiny_robust.json").read_text(encoding="utf-8")))
     second_document = strip_runtime(json.loads((second / "tiny_robust.json").read_text(encoding="utf-8")))
     assert first_document == second_document
+
+
+def collision_robust_scenario(collision_enabled=True):
+    document = robust_scenario()
+    document["name"] = "tiny_robust_collision"
+    document["collision"] = {
+        "self_collision": False,
+        "resolution_rad": 0.2,
+        "adaptive": True,
+        "min_resolution_rad": 0.05,
+        "max_samples": 4,
+        "max_refinements": 0,
+        "clearance_threshold_m": 0.0,
+        "fixtures": [
+            {
+                "name": "far_post",
+                "size_m": [0.05, 0.05, 0.05],
+                "xyz": [10.0, 10.0, 10.0],
+            }
+        ],
+    }
+    document["robustness"]["collision"] = collision_enabled
+    return document
+
+
+def test_cli_exports_collision_configuration_and_categories(tmp_path, capsys):
+    path = tmp_path / "tiny_robust_collision.yaml"
+    path.write_text(yaml.safe_dump(collision_robust_scenario()), encoding="utf-8")
+    out = tmp_path / "out"
+
+    assert main([str(path), "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "preliminary robustness with sampled collision screening" in printed
+    assert "Collision: enabled" in printed
+    assert "Collision sampling: adaptive" in printed
+    assert "Failure categories:" in printed
+    assert "Collision samples:" in printed
+    assert "Collision is checked at the stated sampling settings." in printed
+
+    document = json.loads(
+        (out / "tiny_robust_collision.json").read_text(encoding="utf-8")
+    )
+    assert document["collision"]["enabled"] is True
+    assert document["collision"]["self_collision"] is False
+    assert document["collision"]["fixtures"][0]["name"] == "far_post"
+    assert document["collision"]["fixtures"][0]["xyz_m"] == [10.0, 10.0, 10.0]
+    assert document["collision"]["sampling"]["resolution_rad"] == 0.2
+    assert "robustness_collision" in document["checked"]
+
+    robustness = document["robustness"]
+    assert robustness["collision_enabled"] is True
+    assert robustness["collision_sampling"]["resolution_rad"] == 0.2
+    assert robustness["collision_sampling"]["adaptive"] is True
+    assert robustness["collision_sampling"]["max_samples"] == 4
+    assert set(robustness["failure_categories"]) == {
+        "kinematic_failure",
+        "joint_limit_failure",
+        "path_discontinuity",
+        "collision_failure",
+        "evaluation_error",
+    }
+    placement = robustness["placements"][0]
+    assert placement["collision_enabled"] is True
+    assert placement["collision_sampling"]["resolution_rad"] == 0.2
+    assert placement["collision_samples"] >= 0
+    assert placement["collision_refined_samples"] >= 0
+    assert placement["failure_categories"]["collision_failure"]["count"] == 0
+
+    with (out / "tiny_robust_collision.csv").open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert rows[0]["collision_enabled"] == "true"
+    assert rows[0]["collision_resolution_rad"] == "0.2"
+    assert rows[0]["collision_max_samples"] == "4"
+    assert "far_post" in rows[0]["collision_fixtures"]
+
+    with (out / "tiny_robust_collision_robustness.csv").open(
+        encoding="utf-8", newline=""
+    ) as handle:
+        robust_rows = list(csv.DictReader(handle))
+    assert robust_rows[0]["collision_enabled"] == "true"
+    assert robust_rows[0]["collision_adaptive"] == "true"
+    assert robust_rows[0]["collision_resolution_rad"] == "0.2"
+    assert robust_rows[0]["collision_failure_pct"] != ""
+    assert robust_rows[0]["kinematic_failure_pct"] != ""
+
+
+def test_cli_can_disable_collision_in_robustness_only(tmp_path, capsys):
+    path = tmp_path / "tiny_robust_kinematic.yaml"
+    path.write_text(
+        yaml.safe_dump(collision_robust_scenario(collision_enabled=False)),
+        encoding="utf-8",
+    )
+    out = tmp_path / "out"
+
+    assert main([str(path), "--out", str(out)]) == 0
+    printed = capsys.readouterr().out
+    assert "Collision: disabled" in printed
+    assert "Collision is not checked." in printed
+
+    document = json.loads(
+        (out / "tiny_robust_collision.json").read_text(encoding="utf-8")
+    )
+    assert document["collision"]["enabled"] is True
+    assert document["robustness"]["collision_enabled"] is False
+    assert document["robustness"]["placements"][0]["collision_enabled"] is False
+    with (out / "tiny_robust_collision_robustness.csv").open(
+        encoding="utf-8", newline=""
+    ) as handle:
+        rows = list(csv.DictReader(handle))
+    assert rows[0]["collision_enabled"] == "false"
 
 
 def test_cli_exports_the_dense_validation(tmp_path, capsys):

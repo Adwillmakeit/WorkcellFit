@@ -55,7 +55,7 @@ workcellfit/
   collision/          convex hulls, GJK, box obstacles, sampled path checks
   pathik.py           path-continuous IK: layered graph and dynamic programming
   validation.py       dense re-check of a placement, tool-deviation report
-  robustness.py       Monte Carlo pose perturbation, Wilson interval
+  robustness.py       Monte Carlo pose perturbation, optional collision, Wilson interval
   scenario.py         YAML scenario parsing and validation
   cli.py              command line and summary output
   export.py           JSON and CSV result documents
@@ -75,7 +75,8 @@ BENCHMARKS.md         measured runs, settings, runtimes and manual browser rows
 3. `placement.grid` generates base poses. Each pose is checked either per
    waypoint (`placement.feasibility`) or as a continuous path (`pathik`).
 4. Optional stages: `robustness` perturbs the poses and re-runs the path
-   check; `validation` densifies the seam and re-runs the path check.
+   check, with optional collision; `validation` densifies the seam and re-runs
+   the path check.
 5. `cli.py` prints the summary and `export.py` writes JSON and CSV.
 
 The base pose search is exhaustive on a grid. There is no optimizer and no
@@ -96,7 +97,9 @@ Present and tested:
 - Sampled path collision between waypoints, with a configurable joint step
   and adaptive refinement near low clearance.
 - Sampled dense continuity check and tool deviation from the chord.
-- Preliminary kinematic robustness and a 95% Wilson interval.
+- Preliminary robustness with a 95% Wilson interval, failure categories and
+  optional sampled collision per trial. Collision is still sampled, not
+  continuous.
 - YAML scenarios, JSON and CSV export, CLI.
 
 Not present:
@@ -169,6 +172,10 @@ feature.
 - The dense check and the robustness test are sampled, not proofs.
 - The robustness threshold is an acceptance rule, not a guarantee. The
   interval is approximate because the trials share one random stream.
+- Collision-enabled robustness adds sampled collision checks per trial. A
+  pass means no collision was found at the stated samples, not that the path
+  is collision-free. Collision checks use the base pose to place the robot in
+  the world frame; fixtures are still simplified boxes.
 - The collision distance is checked against analytic formulas and cross-checked
   against Python-FCL. That validates the arithmetic, not the convex hull, the
   URDF or the kinematics. Python-FCL is a validation-only extra; engine modules

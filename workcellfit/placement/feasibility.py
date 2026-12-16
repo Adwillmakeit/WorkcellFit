@@ -206,7 +206,12 @@ def evaluate_targets(
                 break
             continue
         if collision_checker is not None:
-            state_collisions = collision_checker.check_q(found, tcp_offset)
+            if np.allclose(base_pose, np.eye(4), atol=1e-12):
+                state_collisions = collision_checker.check_q(found, tcp_offset)
+            else:
+                state_collisions = collision_checker.check_q(
+                    found, tcp_offset, base_pose=base_pose
+                )
             if state_collisions:
                 collisions_all.extend(state_collisions)
                 failures.append(WaypointFailure(index, "collision"))
@@ -216,6 +221,9 @@ def evaluate_targets(
             if previous_q is not None:
                 # The move from the previous waypoint is part of the path, so
                 # a collision in the middle of it fails this placement.
+                report_kwargs = {}
+                if not np.allclose(base_pose, np.eye(4), atol=1e-12):
+                    report_kwargs["base_pose"] = base_pose
                 report = collision_checker.check_path_report(
                     [
                         forward_kinematics(model, previous_q, tcp_offset),
@@ -225,6 +233,7 @@ def evaluate_targets(
                     tcp_offset=tcp_offset,
                     settings=collision_settings,
                     segment_offset=max(0, index - 1),
+                    **report_kwargs,
                 )
                 collision_samples += report.samples_checked
                 collision_refined += report.refined_samples

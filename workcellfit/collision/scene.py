@@ -31,7 +31,7 @@ detection.
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Iterable, Iterator
 
 import numpy as np
@@ -188,6 +188,23 @@ class CollisionChecker:
     margin: float = 0.0
     tool_links: frozenset[str] = frozenset({"wrist_3_link"})
 
+    def _place_state(
+        self, state: KinematicState, base_pose
+    ) -> KinematicState:
+        """Express a base-frame state in the world frame of ``base_pose``."""
+        base = np.asarray(base_pose, dtype=float)
+        if base.shape != (4, 4):
+            raise ValueError("base_pose must be a 4x4 transform")
+        if np.allclose(base, np.eye(4), atol=1e-12):
+            return state
+        placed = replace(
+            state,
+            link_frames=base @ state.link_frames,
+        )
+        if hasattr(state, "tcp"):
+            placed = replace(placed, tcp=base @ state.tcp)
+        return placed
+
     def _pair_distances(self, state: KinematicState) -> Iterator[tuple[str, float]]:
         """Yield ``(pair_name, distance)`` for every pair that is checked.
 
@@ -220,16 +237,28 @@ class CollisionChecker:
                 seen.add(pair)
                 yield pair, gjk_distance(verts, obstacle.vertices)
 
-    def check_state(self, state: KinematicState) -> list[str]:
-        """Return the list of colliding pair names; empty means collision-free."""
+    def check_state(
+        self, state: KinematicState, base_pose=None
+    ) -> list[str]:
+        """Return the list of colliding pair names; empty means collision-free.
+
+        ``base_pose`` places the base-frame link frames in the world frame.
+        Without it the robot base sits at the world origin.
+        """
+        if base_pose is not None:
+            state = self._place_state(state, base_pose)
         return [
             pair
             for pair, distance in self._pair_distances(state)
             if distance <= self.margin + 1e-9
         ]
 
-    def min_clearance(self, state: KinematicState) -> tuple[float, str | None]:
+    def min_clearance(
+        self, state: KinematicState, base_pose=None
+    ) -> tuple[float, str | None]:
         """Smallest distance in the scene, and the pair that owns it."""
+        if base_pose is not None:
+            state = self._place_state(state, base_pose)
         best = math.inf
         closest: str | None = None
         for pair, distance in self._pair_distances(state):
@@ -238,9 +267,9 @@ class CollisionChecker:
                 closest = pair
         return (best, closest) if closest is not None else (math.inf, None)
 
-    def check_q(self, q, tcp_offset=None) -> list[str]:
+    def check_q(self, q, tcp_offset=None, base_pose=None) -> list[str]:
         state = forward_kinematics(self.model, q, tcp_offset)
-        return self.check_state(state)
+        return self.check_state(state, base_pose=base_pose)
 
     def _joint_delta(self, start, end) -> np.ndarray:
         """Joint change, wrapped for joints that turn freely.
@@ -255,11 +284,15 @@ class CollisionChecker:
                 delta[index] = (delta[index] + np.pi) % (2.0 * np.pi) - np.pi
         return delta
 
-    def _inspect(self, q: np.ndarray, tcp_offset) -> _Sample:
+    def _inspect(self, q: np.ndarray, tcp_offset, base_pose=None) -> _Sample:
         """Check one configuration and remember both hit pairs and clearance."""
         state = forward_kinematics(self.model, q, tcp_offset)
-        collisions = tuple(self.check_state(state))
-        clearance, pair = self.min_clearance(state)
+        if base_pose is None:
+            collisions = tuple(self.check_state(state))
+            clearance, pair = self.min_clearance(state)
+        else:
+            collisions = tuple(self.check_state(state, base_pose=base_pose))
+            clearance, pair = self.min_clearance(state, base_pose=base_pose)
         return _Sample(collisions=collisions, clearance=clearance, closest=pair)
 
     def check_path_report(
@@ -276,6 +309,7 @@ class CollisionChecker:
         max_refinements: int = MAX_REFINEMENTS,
         clearance_threshold: float = CLEARANCE_PROXIMITY_M,
         segment_offset: int = 0,
+        base_pose=None,
     ) -> PathCheckReport:
         """Check waypoints and the moves between them, with sampling details.
 
@@ -283,6 +317,7 @@ class CollisionChecker:
         when it is given can the moves between waypoints be sampled.
         ``segment_offset`` shifts the waypoint numbers in the label, so a
         segment taken from the middle of a longer seam keeps its real numbers.
+        ``base_pose`` places the robot base in the world frame of the scene.
         """
         if settings is None:
             settings = PathCheckSettings(
@@ -324,8 +359,12 @@ class CollisionChecker:
 
         waypoint_samples: list[_Sample] = []
         for state in states:
-            collisions = self.check_state(state)
-            clearance, pair = self.min_clearance(state)
+            if base_pose is None:
+                collisions = self.check_state(state)
+                clearance, pair = self.min_clearance(state)
+            else:
+                collisions = self.check_state(state, base_pose=base_pose)
+                clearance, pair = self.min_clearance(state, base_pose=base_pose)
             waypoint_samples.append(_Sample(tuple(collisions), clearance, pair))
             checked += 1
             remember_clearance(clearance, pair)
@@ -364,7 +403,9 @@ class CollisionChecker:
             samples: dict[float, _Sample] = {}
 
             def evaluate(fraction: float) -> _Sample:
-                sliced = self._inspect(start + fraction * delta, tcp_offset)
+                sliced = self._inspect(
+                    start + fraction * delta, tcp_offset, base_pose=base_pose
+                )
                 remember_clearance(sliced.clearance, sliced.closest)
                 for pair_name in sliced.collisions:
                     add(pair_name, segment, fraction)
@@ -456,6 +497,7 @@ class CollisionChecker:
         q_path: Iterable[np.ndarray] | None = None,
         tcp_offset: np.ndarray | None = None,
         settings: PathCheckSettings | None = None,
+        base_pose=None,
         **overrides,
     ) -> list[PathCollision]:
         """Colliding pairs along the path, as :class:`PathCollision` values."""
@@ -465,6 +507,7 @@ class CollisionChecker:
                 q_path=q_path,
                 tcp_offset=tcp_offset,
                 settings=settings,
+                base_pose=base_pose,
                 **overrides,
             ).collisions
         )
@@ -476,6 +519,7 @@ class CollisionChecker:
         q_path: Iterable[np.ndarray] | None = None,
         tcp_offset: np.ndarray | None = None,
         settings: PathCheckSettings | None = None,
+        base_pose=None,
         **overrides,
     ) -> list[str]:
         """Colliding pair labels along a path, waypoints and in between."""
@@ -484,6 +528,7 @@ class CollisionChecker:
             q_path=q_path,
             tcp_offset=tcp_offset,
             settings=settings,
+            base_pose=base_pose,
             **overrides,
         )
         return report.labels

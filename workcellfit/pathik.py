@@ -144,6 +144,7 @@ def _layer(
     rng: np.random.Generator,
     wrap: np.ndarray,
     collision_checker=None,
+    base_pose=None,
 ) -> tuple[list[np.ndarray], bool, bool, list[str]]:
     """Distinct valid solutions found at one waypoint, and whether some missed the margin.
 
@@ -172,7 +173,14 @@ def _layer(
                 limited = True
                 continue
             if collision_checker is not None:
-                state_collisions = collision_checker.check_q(result.q, tcp_offset)
+                if base_pose is None or np.allclose(
+                    base_pose, np.eye(4), atol=1e-12
+                ):
+                    state_collisions = collision_checker.check_q(result.q, tcp_offset)
+                else:
+                    state_collisions = collision_checker.check_q(
+                        result.q, tcp_offset, base_pose=base_pose
+                    )
                 if state_collisions:
                     collision_limited = True
                     collisions.extend(state_collisions)
@@ -301,6 +309,7 @@ def solve_path(
             rng=rng,
             wrap=wrap,
             collision_checker=collision_checker,
+            base_pose=base_pose,
         )
         early_collisions.extend(layer_collisions)
         if not solutions:
@@ -374,12 +383,21 @@ def solve_path(
         # q_path lets the checker sample between the waypoints too, so a
         # collision in the middle of a move is not missed. The report also
         # says how many states were checked and how close they came.
-        collision_report = collision_checker.check_path_report(
-            states,
-            q_path=q_path,
-            tcp_offset=tcp_offset,
-            settings=collision_settings,
-        )
+        if np.allclose(base_pose, np.eye(4), atol=1e-12):
+            collision_report = collision_checker.check_path_report(
+                states,
+                q_path=q_path,
+                tcp_offset=tcp_offset,
+                settings=collision_settings,
+            )
+        else:
+            collision_report = collision_checker.check_path_report(
+                states,
+                q_path=q_path,
+                tcp_offset=tcp_offset,
+                settings=collision_settings,
+                base_pose=base_pose,
+            )
         path_collisions = collision_report.labels
     else:
         path_collisions = []

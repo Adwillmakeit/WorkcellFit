@@ -9,9 +9,9 @@ A benchmark shows what the code did on one machine. It is not a guarantee for
 another cell, robot or computer. Collision results are sampled, never
 continuous.
 
-**Commit:** `87c697d` plus the uncommitted collision-validation change set.
-Re-run and replace the hash after that change set is committed, so a record
-always points at a saved tree.
+**Commit:** the collision-enabled robustness change on top of `e8dba7a`
+(collision validation) and `87c697d` (adaptive sampling). Each benchmark record
+names the commit it was measured on.
 
 **Environment:** Windows 11, Git Bash, Python 3.11.9, numpy 2.4.6, scipy
 1.17.1, PyYAML 6.0.4, pytest 9.2.0. Runtimes include Python start-up. A rerun
@@ -26,7 +26,11 @@ installed in a separate environment and never in the project environment.
 - Sampled path collision between waypoints, with a configurable joint step and
   adaptive refinement near obstacles.
 - Dense continuity re-check and tool deviation.
-- Monte Carlo robustness over base and part pose error.
+- Monte Carlo robustness over base and part pose error, kinematic-only or with
+  sampled collision per trial.
+- First-blocking failure categories for robustness trials: `kinematic_failure`,
+  `joint_limit_failure`, `path_discontinuity`, `collision_failure`,
+  `evaluation_error`.
 - One outcome label set shared by the grid, the JSON/CSV export and the page:
   `feasible`, `kinematic_failure`, `collision_failure`, `unevaluated`.
 
@@ -45,6 +49,7 @@ Run any row with:
 | `path_seam.yaml` | `87c697d` | 1 | 1 | 0 | none | 4.22 s | dense factor 4 passed |
 | `robust_path_seam.yaml` | `87c697d` | 1 | 1 | 0 | none | 4.77 s | 5 robustness trials |
 | `robust_compare.yaml` | `87c697d` | 3 | 3 | 0 | none | 5.24 s | 3 trials on 3 placements |
+| `robust_collision_demo.yaml` | this change | 3 | 1 | 2 | 2 collision | 240 s | 100 robustness trials; 39 collision failures; see section 6 |
 
 The failure categories in the whole engine are the four outcome labels plus
 the failure reasons `unreachable`, `joint_limit`, `collision` and
@@ -253,10 +258,104 @@ Not supported:
 The analytic tests do not share FCL's GJK idea, so a shared conceptual error
 in both engines would still fail those tests.
 
-## 6. Grid and page: manually observed
+## 6. Collision-enabled robustness experiment
+
+### Method
+
+`scripts/robustness_collision_compare.py` loads one scenario, runs its grid,
+then runs the same robustness test twice on the same placements, perturbation
+ranges and seed:
+
+- **A: kinematic only.** Collision is disabled.
+- **B: kinematic plus collision.** The scenario's sampled path collision check
+  runs in every trial.
+
+A trial succeeds only when every enabled check passes: reach/IK, joint limits,
+path continuity and, in B, sampled collision. Each failed trial is put in one
+category by its first blocking reason. The same perturbation offsets are used
+in A and B, so the difference shows the effect of collision. Runtimes are
+measured once on the development machine and include the robustness runs only
+(not Python startup or the grid search).
+
+**Configuration** (`scenarios/robust_collision_demo.yaml`): UR10e, straight
+3-waypoint seam at z = 0.50 m, `spin_samples: 4`, `restarts: 2`, path
+`max_joint_jump_deg: 40`, `seeds_per_layer: 1`; grid x = -0.2 to 0.0 m in
+0.1 m steps, y = z = 0, yaw = 0; one 80 mm box fixture `column` at
+(-0.12, 0.0, 0.20) m; `self_collision: true`; adaptive sampling with
+resolution 0.050 rad, minimum resolution 0.010 rad, max 20 samples per
+segment, 4 refinement rounds, clearance threshold 0.020 m; robustness
+100 trials, seed 20261216, required success rate 0.95, max 1 placement; base
+ranges x -0.02..0.02 m, y -0.01..0.01 m, yaw -1..1 deg; part ranges x and y
+-0.01..0.01 m.
+
+```bash
+./.venv/Scripts/python scripts/robustness_collision_compare.py \
+    scenarios/robust_collision_demo.yaml \
+    --json results/robust_collision_experiment.json
+```
+
+### Result, seed 20261216
+
+| Measure | A: kinematic only | B: kinematic + collision |
+| --- | ---: | ---: |
+| Trials | 100 | 100 |
+| Successes | 100 | 61 |
+| Observed pass rate | 100.0% | 61.0% |
+| 95% Wilson interval (approximate) | 96.3% to 100.0% | 51.2% to 70.0% |
+| Additional failures caused by collision | — | 39 (39.0% of trials) |
+| kinematic_failure | 0 (0.0%) | 0 (0.0%) |
+| joint_limit_failure | 0 (0.0%) | 0 (0.0%) |
+| path_discontinuity | 0 (0.0%) | 0 (0.0%) |
+| collision_failure | 0 (0.0%) | 39 (39.0%) |
+| evaluation_error | 0 (0.0%) | 0 (0.0%) |
+| Collision samples evaluated | 0 | 2079 (1530 refined) |
+| Runtime | 19.915 s | 314.482 s |
+| Runtime ratio | 1.0 | 15.79 |
+
+Grid result for the same scenario: base x = -0.2 m and x = -0.1 m are
+`collision_failure` (red, `column:shoulder_link`); base x = 0.0 m is
+`feasible` (green) with a nominal clearance of 3.6 mm. This is the requested
+example: the x = 0.0 m placement is kinematically robust (100 of 100 trials)
+but loses feasibility when collision is enabled (61 of 100). The existing
+coloured placement grid and the JSON/CSV reports use the same outcome labels;
+no new visualization was added. In the collision-enabled run all 39
+additional failures have `collision_failure` as their first blocking reason;
+the other four categories stay at zero.
+
+### What the numbers mean and do not mean
+
+- **Additional failures:** 39 of 100 perturbed poses pass the kinematic check
+  and collide with the column. The offsets are the same in both runs.
+- **Runtime:** collision-enabled robustness took about 15.8 times longer here
+  because each trial checked 2079 states in total, 1530 of them added by
+  adaptive refinement near low clearance. This ratio belongs to this
+  near-boundary fixture and these settings. A farther fixture would cost less
+  and collide less often; a coarser, non-adaptive setting would cost less and
+  could miss collisions. A separate CLI run of the same scenario measured
+  230.8 s for the collision-enabled robustness step and 240 s wall time with
+  the grid; runtimes vary with machine load as well as settings.
+- **Sample size:** 100 trials give a rate step of 1% and a Wilson interval of
+  roughly 10 percentage points at 61%. The interval is approximate because the
+  trials share one perturbation stream and one IK random stream. One placement
+  and one seed are measured. This is an observed screening result, **not** a
+  guaranteed real-world reliability percentage. More trials and other seeds
+  would tighten the estimate.
+- **Sampling:** collision is sampled at the stated adaptive settings, never
+  continuous. A thin obstacle can still sit between two checked states, and
+  `max_samples` can cap long segments. Robot links are convex hulls and the
+  fixture is a box; the 3.6 mm nominal clearance is deliberately near the
+  perturbation size.
+- **Base pose fix:** probing for this experiment showed that collision checks
+  used link frames in the base frame and ignored `base_pose`, so a moved base
+  did not change collision with a world fixture. This change passes `base_pose`
+  to the collision checker (`test_base_pose_places_robot_in_world_for_collision`),
+  so base perturbations now affect collision. Earlier records in this file used
+  the identity base pose or no collision, so they are not affected.
+
+## 7. Grid and page: manually observed
 
 These two results were made by hand in Chromium on commit `9746467` plus the
-uncommitted change set. They were **not** produced by an automated benchmark,
+adaptive sampling change before it was committed as `87c697d`. They were **not** produced by an automated benchmark,
 and there is no script that reproduces them exactly.
 
 | Observation | Result | Date |
@@ -267,7 +366,7 @@ and there is no script that reproduces them exactly.
 The second row is the improved sampling shown in the existing page. The API
 returned the same data, so the label is not a separate drawing.
 
-## 7. Known limitations
+## 8. Known limitations
 
 - Every collision result is sampled. A thin obstacle can sit between two
   checked states. Adaptive refinement reduces this risk; it does not remove it.
@@ -278,8 +377,9 @@ returned the same data, so the label is not a separate drawing.
   only near collisions or low clearance.
 - Adaptive refinement adds runtime. The demo shows about 50% more time than
   the coarse pass for a 0.15 s gain in detection in that case.
-- Robustness is kinematic only and does not include collision in the example
-  scenarios. The interval is approximate.
+- Robustness is sampled. Collision-enabled robustness adds sampled collision
+  per trial (`robust_collision_demo.yaml`), but the interval is approximate
+  and the pass rate is observed, not a guarantee.
 - The web layer checks collision at each solved waypoint and between
   consecutive solved waypoints. It does not run the full layered path search.
 - The collision *arithmetic* is cross-checked against Python-FCL and against
@@ -290,13 +390,14 @@ returned the same data, so the label is not a separate drawing.
 - These numbers are for one robot, one machine and synthetic geometry. They
   are not an industrial validation and not a safety claim.
 
-## 8. What is not measured
+## 9. What is not measured
 
 - Clearance accuracy against real CAD meshes, as opposed to convex hulls of
   those meshes.
 - Detection probability of adaptive sampling over many random obstacles.
 - Runtime on a larger grid with collision on (the largest measured grid above
   is 12 placements, by hand).
-- Robustness with collision enabled.
+- Robustness with collision enabled on larger grids, multiple seeds and
+  additional fixtures.
 - Penetration depth. WorkcellFit reports zero for every overlap; FCL's
   negative depth is clamped away on purpose.

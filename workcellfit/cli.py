@@ -31,7 +31,6 @@ from workcellfit.pathik import evaluate_path
 from workcellfit.placement import search_placements
 from workcellfit.robots.catalog import DATA_DIR, load_robot
 from workcellfit.robustness import (
-    PRELIMINARY_LABEL,
     STATISTICAL_NOTE,
     PlacementComparison,
     run_robustness_comparison,
@@ -83,6 +82,31 @@ def _path_check_settings(scenario):
     )
 
 
+def build_collision_checker(model, scenario, robot_dir=None):
+    """Build the scenario's collision checker, or return ``None`` when off."""
+    if scenario.collision is None:
+        return None
+    root = Path(robot_dir) if robot_dir is not None else DATA_DIR / scenario.robot
+    robot_collision = load_collision_model(model, root)
+    obstacles = []
+    for fixture in scenario.collision.fixtures:
+        box = make_box(fixture.size_m)
+        matrix = transform(fixture.xyz, fixture.rpy_deg)
+        vertices = transform_vertices(box.vertices, matrix)
+        ignore = (
+            frozenset({"wrist_3_link"}) if fixture.allow_tool_contact else frozenset()
+        )
+        obstacles.append(
+            Obstacle(name=fixture.name, vertices=vertices, ignore_links=ignore)
+        )
+    return CollisionChecker(
+        model=model,
+        robot=robot_collision,
+        obstacles=tuple(obstacles),
+        self_collision=scenario.collision.self_collision,
+    )
+
+
 def _robustness(model, scenario, results, collision_checker=None, collision_settings=None) -> PlacementComparison:
     """Run the robustness comparison with the path settings of the scenario."""
     return run_robustness_comparison(
@@ -96,15 +120,21 @@ def _robustness(model, scenario, results, collision_checker=None, collision_sett
         restarts=scenario.restarts,
         max_joint_jump=np.radians(scenario.path.max_joint_jump_deg),
         seeds_per_layer=scenario.path.seeds_per_layer,
-        collision_checker=collision_checker,
-        collision_settings=collision_settings,
+        collision_checker=(
+            collision_checker if scenario.robustness.collision else None
+        ),
+        collision_settings=(
+            collision_settings
+            if scenario.robustness.collision and collision_checker is not None
+            else None
+        ),
     )
 
 
 def _print_robustness(comparison: PlacementComparison) -> None:
     """Print the label, the settings and one line group per placement."""
     settings = comparison.settings
-    print(f"Robustness ({PRELIMINARY_LABEL})")
+    print(f"Robustness ({comparison.label})")
     print(
         f"  Trials: {settings.trials}   Seed: {settings.seed}   "
         f"Threshold: {settings.required_success_rate:.0%}"
@@ -118,6 +148,13 @@ def _print_robustness(comparison: PlacementComparison) -> None:
     if not comparison.reports:
         print("  Skipped: no feasible placement to test.")
         return
+    collision_enabled = comparison.collision_enabled
+    print(f"  Collision: {'enabled' if collision_enabled else 'disabled'}")
+    if collision_enabled and comparison.reports[0].collision_settings is not None:
+        print(
+            f"  Collision sampling: "
+            f"{comparison.reports[0].collision_settings.describe()}"
+        )
     for index, report in enumerate(comparison.reports):
         pose = report.base_pose
         yaw = float(np.degrees(np.arctan2(pose[1, 0], pose[0, 0])))
@@ -140,6 +177,17 @@ def _print_robustness(comparison: PlacementComparison) -> None:
             "(Wilson, approximate)"
         )
         print(f"    Failure reasons: {reasons or 'none'}")
+        categories = ", ".join(
+            f"{category}={report.failure_categories[category]} "
+            f"({report.category_percent(category):.0f}%)"
+            for category in report.failure_categories
+        )
+        print(f"    Failure categories: {categories}")
+        if report.collision_enabled:
+            print(
+                f"    Collision samples: {report.collision_samples} "
+                f"({report.collision_refined_samples} refined)"
+            )
     rates = [report.success_fraction for report in comparison.reports]
     print(
         f"  Observed rates: min {min(rates):.0%}, max {max(rates):.0%}   "
@@ -147,7 +195,13 @@ def _print_robustness(comparison: PlacementComparison) -> None:
     )
     print(f"  Runtime: {comparison.runtime_s:.2f} s total")
     print(f"  {STATISTICAL_NOTE}")
-    print("  Collision is not checked.")
+    if collision_enabled:
+        print(
+            "  Collision is checked at the stated sampling settings. "
+            "It is sampled, not continuous."
+        )
+    else:
+        print("  Collision is not checked.")
 
 
 def _dense_validation(
@@ -242,27 +296,7 @@ def main(argv: list[str] | None = None) -> int:
             scenario = dataclasses.replace(scenario, restarts=args.restarts)
         model = load_robot(scenario.robot, args.robot_dir)
 
-        collision_checker = None
-        if scenario.collision is not None:
-            root = Path(args.robot_dir) if args.robot_dir is not None else DATA_DIR / scenario.robot
-            robot_collision = load_collision_model(model, root)
-            obstacles = []
-            for fixture in scenario.collision.fixtures:
-                box = make_box(fixture.size_m)
-                matrix = transform(fixture.xyz, fixture.rpy_deg)
-                vertices = transform_vertices(box.vertices, matrix)
-                ignore = (
-                    frozenset({"wrist_3_link"}) if fixture.allow_tool_contact else frozenset()
-                )
-                obstacles.append(
-                    Obstacle(name=fixture.name, vertices=vertices, ignore_links=ignore)
-                )
-            collision_checker = CollisionChecker(
-                model=model,
-                robot=robot_collision,
-                obstacles=tuple(obstacles),
-                self_collision=scenario.collision.self_collision,
-            )
+        collision_checker = build_collision_checker(model, scenario, args.robot_dir)
 
         if scenario.path is None:
             results = search_placements(

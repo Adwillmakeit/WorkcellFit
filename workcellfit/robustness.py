@@ -1,7 +1,18 @@
-"""Preliminary kinematic robustness: perturb the poses, re-check the path.
+"""Preliminary robustness: perturb the poses, re-check the path.
 
 This module answers one question: if the base and the part are not where the
-drawing says, does a continuous path still exist? It is a kinematic test only.
+drawing says, does a continuous path still exist?
+
+A trial can run kinematic checks only, or kinematic checks plus collision at
+the scene's :class:`CollisionChecker`. With collision enabled, a trial passes
+only when the path is continuous, the joints stay inside their limits, and
+the sampled path collision check finds no collision. Collision is still
+sampled, not continuous.
+
+Each failed trial is put in one category by its first blocking reason:
+``kinematic_failure`` (reach or IK), ``joint_limit_failure``,
+``path_discontinuity``, ``collision_failure`` and ``evaluation_error`` (any
+other failure, including an exception raised while evaluating a trial).
 
 Assumptions, stated so the numbers are not over-read:
 
@@ -15,7 +26,8 @@ Assumptions, stated so the numbers are not over-read:
   act in the part frame (``part_pose @ offset``).
 - Every trial is one full path-continuous check with the same jump limit, the
   same seeds per layer and the same restarts. A trial succeeds only when the
-  whole path is feasible.
+  whole path is feasible and, when collision is enabled, no sampled state
+  collides.
 - Each tested placement gets the same offset sequence, so a comparison holds
   the error sample fixed and shows only the pose difference.
 - The random stream comes from one seed, so the same settings give the same
@@ -31,26 +43,55 @@ sequence make this approximate, so the interval is a description of sampling
 noise, not a guarantee about a real cell.
 
 What the report is not: a manufacturing tolerance, a safety factor, or a
-prediction of a real cell. It is a preliminary kinematic robustness estimate.
-Collision is still not checked (PROJECT.md 16.4), so a "success" can pass
-through a fixture.
+prediction of a real cell. It is a preliminary robustness estimate. When
+collision is disabled, a "success" can pass through a fixture; when it is
+enabled, a "success" means no collision was found at the sampled states, not
+that the path is provably collision-free.
 """
 
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from scipy.stats import norm
 
+from workcellfit.collision.scene import PathCheckSettings
 from workcellfit.pathik import DEFAULT_MAX_JOINT_JUMP, evaluate_path
 from workcellfit.placement import PlacementCriteria
+from workcellfit.placement.feasibility import DISCONTINUOUS, JOINT_LIMIT, UNREACHABLE
 from workcellfit.robots.model import RobotModel
 from workcellfit.tasks import Seam
 from workcellfit.transform import transform
 
 PRELIMINARY_LABEL = "preliminary kinematic robustness only"
+COLLISION_LABEL = "preliminary robustness with sampled collision screening"
+
+COLLISION_REASON = "collision"
+KINEMATIC_FAILURE = "kinematic_failure"
+JOINT_LIMIT_FAILURE = "joint_limit_failure"
+PATH_DISCONTINUITY = "path_discontinuity"
+COLLISION_FAILURE = "collision_failure"
+EVALUATION_ERROR = "evaluation_error"
+FAILURE_CATEGORIES = (
+    KINEMATIC_FAILURE,
+    JOINT_LIMIT_FAILURE,
+    PATH_DISCONTINUITY,
+    COLLISION_FAILURE,
+    EVALUATION_ERROR,
+)
+_REASON_TO_CATEGORY = {
+    UNREACHABLE: KINEMATIC_FAILURE,
+    JOINT_LIMIT: JOINT_LIMIT_FAILURE,
+    DISCONTINUOUS: PATH_DISCONTINUITY,
+    COLLISION_REASON: COLLISION_FAILURE,
+}
+
+
+def classify_failure(reason: str) -> str:
+    """Map one first-blocking reason to a reported failure category."""
+    return _REASON_TO_CATEGORY.get(reason, EVALUATION_ERROR)
 STATISTICAL_NOTE = (
     "The success rate is observed. The 95% interval is a Wilson binomial "
     "interval and is approximate, because the trials share one random stream. "
@@ -138,10 +179,13 @@ class RobustnessSettings:
     max_placements: int = 1
     base: PerturbationRanges = PerturbationRanges()
     part: PerturbationRanges = PerturbationRanges()
+    collision: bool = True
 
     def __post_init__(self) -> None:
         if not 1 <= self.trials <= 10000:
             raise ValueError("robustness.trials must be between 1 and 10000")
+        if not isinstance(self.collision, bool):
+            raise ValueError("robustness.collision must be true or false")
         if not 0 <= self.seed <= 2**32 - 1:
             raise ValueError("robustness.seed must be between 0 and 2^32-1")
         if not 0.0 < self.required_success_rate <= 1.0:
@@ -164,10 +208,29 @@ class RobustnessReport:
     successes: int
     failure_reasons: dict[str, int]
     runtime_s: float
+    collision_enabled: bool = False
+    collision_settings: PathCheckSettings | None = None
+    collision_samples: int = 0
+    collision_refined_samples: int = 0
+    evaluation_errors: dict[str, int] = field(default_factory=dict)
 
     @property
     def trials(self) -> int:
         return self.settings.trials
+
+    @property
+    def failure_categories(self) -> dict[str, int]:
+        """Counts of failed trials by category; they add up to ``failures``."""
+        counts = {category: 0 for category in FAILURE_CATEGORIES}
+        for reason, count in self.failure_reasons.items():
+            category = classify_failure(reason)
+            counts[category] = counts.get(category, 0) + count
+        return counts
+
+    def category_percent(self, category: str) -> float:
+        """Percentage of all trials that ended in ``category``."""
+        counts = self.failure_categories
+        return 100.0 * counts.get(category, 0) / self.trials if self.trials else 0.0
 
     @property
     def failures(self) -> int:
@@ -201,7 +264,7 @@ class RobustnessReport:
 
     @property
     def label(self) -> str:
-        return PRELIMINARY_LABEL
+        return COLLISION_LABEL if self.collision_enabled else PRELIMINARY_LABEL
 
 
 @dataclass(frozen=True, eq=False)
@@ -220,6 +283,64 @@ class PlacementComparison:
     @property
     def passed(self) -> int:
         return sum(report.robust for report in self.reports)
+
+    @property
+    def trials(self) -> int:
+        return sum(report.trials for report in self.reports)
+
+    @property
+    def successes(self) -> int:
+        return sum(report.successes for report in self.reports)
+
+    @property
+    def collision_enabled(self) -> bool:
+        return any(report.collision_enabled for report in self.reports)
+
+    @property
+    def label(self) -> str:
+        return COLLISION_LABEL if self.collision_enabled else PRELIMINARY_LABEL
+
+    @property
+    def collision_samples(self) -> int:
+        return sum(report.collision_samples for report in self.reports)
+
+    @property
+    def collision_refined_samples(self) -> int:
+        return sum(report.collision_refined_samples for report in self.reports)
+
+    @property
+    def failure_reasons(self) -> dict[str, int]:
+        totals: dict[str, int] = {}
+        for report in self.reports:
+            for reason, count in report.failure_reasons.items():
+                totals[reason] = totals.get(reason, 0) + count
+        return totals
+
+    @property
+    def failure_categories(self) -> dict[str, int]:
+        totals = {category: 0 for category in FAILURE_CATEGORIES}
+        for report in self.reports:
+            for category, count in report.failure_categories.items():
+                totals[category] = totals.get(category, 0) + count
+        return totals
+
+
+@dataclass(frozen=True, eq=False)
+class RobustnessABComparison:
+    """The same placements, ranges and seed tested with and without collision."""
+
+    kinematic: PlacementComparison
+    collision: PlacementComparison
+    collision_settings: PathCheckSettings | None = None
+
+    @property
+    def additional_failures(self) -> int:
+        """Trials that passed kinematic-only and passed less with collision."""
+        return self.kinematic.successes - self.collision.successes
+
+    @property
+    def collision_failures(self) -> int:
+        return self.collision.failure_categories[COLLISION_FAILURE]
 
 
 def select_placements(
@@ -270,30 +391,58 @@ def run_robustness(
         for child in np.random.SeedSequence(settings.seed).spawn(2)
     )
 
+    use_collision = bool(settings.collision) and collision_checker is not None
+    effective_collision = None
+    if use_collision:
+        effective_collision = (
+            PathCheckSettings() if collision_settings is None else collision_settings
+        )
+
     start = time.perf_counter()
     successes = 0
     reasons: dict[str, int] = {}
+    errors: dict[str, int] = {}
+    collision_samples = 0
+    collision_refined_samples = 0
     for _ in range(settings.trials):
         base_offset = _offset(offset_rng, settings.base)
         part_offset = _offset(offset_rng, settings.part)
-        result = evaluate_path(
-            model,
-            seam,
-            base_pose @ base_offset,
-            part_pose=part_pose @ part_offset,
-            criteria=criteria,
-            tcp_offset=tcp_offset,
-            restarts=restarts,
-            rng=ik_rng,
-            max_joint_jump=max_joint_jump,
-            seeds_per_layer=seeds_per_layer,
-            collision_checker=collision_checker,
-            collision_settings=collision_settings,
-        )
+        try:
+            result = evaluate_path(
+                model,
+                seam,
+                base_pose @ base_offset,
+                part_pose=part_pose @ part_offset,
+                criteria=criteria,
+                tcp_offset=tcp_offset,
+                restarts=restarts,
+                rng=ik_rng,
+                max_joint_jump=max_joint_jump,
+                seeds_per_layer=seeds_per_layer,
+                collision_checker=collision_checker if use_collision else None,
+                collision_settings=effective_collision,
+            )
+        except Exception as exc:  # classify, do not hide: the report counts it
+            reason = EVALUATION_ERROR
+            reasons[reason] = reasons.get(reason, 0) + 1
+            message = f"{type(exc).__name__}: {exc}"
+            errors[message] = errors.get(message, 0) + 1
+            continue
+        if use_collision:
+            collision_samples += int(getattr(result, "collision_samples", 0) or 0)
+            collision_refined_samples += int(
+                getattr(result, "collision_refined_samples", 0) or 0
+            )
         if result.feasible:
             successes += 1
             continue
-        reason = result.failures[0].reason if result.failures else "unknown"
+        if result.failures:
+            reason = result.failures[0].reason
+        elif getattr(result, "collisions", ()):
+            # A path collision after all waypoints leaves failures empty.
+            reason = COLLISION_REASON
+        else:
+            reason = EVALUATION_ERROR
         reasons[reason] = reasons.get(reason, 0) + 1
 
     return RobustnessReport(
@@ -302,6 +451,11 @@ def run_robustness(
         successes=successes,
         failure_reasons=reasons,
         runtime_s=time.perf_counter() - start,
+        collision_enabled=use_collision,
+        collision_settings=effective_collision,
+        collision_samples=collision_samples,
+        collision_refined_samples=collision_refined_samples,
+        evaluation_errors=errors,
     )
 
 
@@ -350,6 +504,68 @@ def run_robustness_comparison(
         settings=settings,
         feasible_placements=feasible,
         max_placements=settings.max_placements,
+    )
+
+
+def run_robustness_ab_comparison(
+    model: RobotModel,
+    seam: Seam,
+    results,
+    *,
+    settings: RobustnessSettings,
+    collision_checker,
+    part_pose: np.ndarray | None = None,
+    criteria: PlacementCriteria = PlacementCriteria(),
+    tcp_offset: np.ndarray | None = None,
+    restarts: int = 3,
+    max_joint_jump: float = DEFAULT_MAX_JOINT_JUMP,
+    seeds_per_layer: int = 2,
+    collision_settings: PathCheckSettings | None = None,
+) -> RobustnessABComparison:
+    """Run the same robustness test with collision off and collision on.
+
+    The placements, perturbation ranges and seed are identical for both runs.
+    The kinematic run ignores the collision checker, so a difference between
+    the two reports comes from collision checks (or from a change in the IK
+    random stream after an earlier collision failure).
+    """
+    if collision_checker is None:
+        raise ValueError("collision_checker is required for the collision run")
+    common = dict(
+        part_pose=part_pose,
+        criteria=criteria,
+        tcp_offset=tcp_offset,
+        restarts=restarts,
+        max_joint_jump=max_joint_jump,
+        seeds_per_layer=seeds_per_layer,
+    )
+    kinematic_settings = replace(settings, collision=False)
+    kinematic = run_robustness_comparison(
+        model,
+        seam,
+        results,
+        settings=kinematic_settings,
+        collision_checker=None,
+        collision_settings=None,
+        **common,
+    )
+    collision = run_robustness_comparison(
+        model,
+        seam,
+        results,
+        settings=replace(settings, collision=True),
+        collision_checker=collision_checker,
+        collision_settings=collision_settings,
+        **common,
+    )
+    return RobustnessABComparison(
+        kinematic=kinematic,
+        collision=collision,
+        collision_settings=(
+            collision.reports[0].collision_settings
+            if collision.reports
+            else (PathCheckSettings() if collision_settings is None else collision_settings)
+        ),
     )
 
 

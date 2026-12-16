@@ -5,14 +5,20 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from workcellfit.collision.scene import PathCheckSettings
 from workcellfit.pathik import evaluate_path
 from workcellfit.robots.catalog import load_robot
 from workcellfit.robustness import (
+    COLLISION_FAILURE,
+    EVALUATION_ERROR,
+    FAILURE_CATEGORIES,
     PRELIMINARY_LABEL,
     PerturbationRanges,
     RobustnessReport,
     RobustnessSettings,
+    classify_failure,
     run_robustness,
+    run_robustness_ab_comparison,
     run_robustness_comparison,
     select_placements,
     wilson_interval,
@@ -76,6 +82,121 @@ def test_the_same_seed_gives_the_same_results(model):
     assert list(first.failure_reasons.items()) == list(second.failure_reasons.items())
 
 
+class AlwaysPathCollision:
+    """Clear at the waypoints, colliding between them on every path."""
+
+    def check_q(self, q, tcp_offset=None):
+        return []
+
+    def check_path_report(self, states, **kwargs):
+        return SimpleNamespace(
+            labels=["column:upper_arm_link (between waypoints 1 and 2)"],
+            collisions=("column:upper_arm_link",),
+            samples_checked=4,
+            refined_samples=1,
+            min_clearance=0.0,
+            closest_pair="column:upper_arm_link",
+        )
+
+
+def test_collision_enabled_trial_fails_on_path_collision(model):
+    settings = RobustnessSettings(trials=2, collision=True)
+    path_settings = PathCheckSettings(resolution=0.05, adaptive=True)
+    report = run(
+        model,
+        settings,
+        collision_checker=AlwaysPathCollision(),
+        collision_settings=path_settings,
+    )
+    assert report.successes == 0
+    assert report.failure_reasons == {"collision": 2}
+    assert report.failure_categories[COLLISION_FAILURE] == 2
+    assert sum(report.failure_categories.values()) == report.failures
+    assert set(report.failure_categories) == set(FAILURE_CATEGORIES)
+    assert report.category_percent(COLLISION_FAILURE) == pytest.approx(100.0)
+    assert report.collision_enabled is True
+    assert report.collision_settings == path_settings
+    assert report.collision_samples == 8
+    assert report.collision_refined_samples == 2
+
+
+def test_collision_disabled_keeps_a_kinematic_only_trial(model):
+    report = run(
+        model,
+        RobustnessSettings(trials=1, collision=False),
+        collision_checker=AlwaysPathCollision(),
+    )
+    assert report.successes == 1
+    assert report.collision_enabled is False
+    assert report.collision_settings is None
+    assert report.collision_samples == 0
+    assert report.label == PRELIMINARY_LABEL
+
+
+def test_collision_results_are_reproducible_with_the_same_seed(model):
+    settings = RobustnessSettings(
+        trials=2,
+        seed=7,
+        collision=True,
+        base=PerturbationRanges(xyz_m=((0.0, 0.01), (0.0, 0.0), (0.0, 0.0))),
+    )
+    first = run(
+        model, settings, collision_checker=AlwaysPathCollision()
+    )
+    second = run(
+        model, settings, collision_checker=AlwaysPathCollision()
+    )
+    assert first.successes == second.successes
+    assert first.failure_reasons == second.failure_reasons
+    assert first.collision_samples == second.collision_samples
+
+
+def test_an_exception_during_evaluation_is_an_evaluation_error(model, monkeypatch):
+    def explode(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr("workcellfit.robustness.evaluate_path", explode)
+    report = run(model, RobustnessSettings(trials=2))
+    assert report.successes == 0
+    assert report.failure_reasons == {"evaluation_error": 2}
+    assert report.failure_categories[EVALUATION_ERROR] == 2
+    assert report.evaluation_errors == {"RuntimeError: boom": 2}
+
+
+def test_classify_failure_maps_reasons_and_unknown_reasons():
+    assert classify_failure("unreachable") == "kinematic_failure"
+    assert classify_failure("joint_limit") == "joint_limit_failure"
+    assert classify_failure("discontinuous") == "path_discontinuity"
+    assert classify_failure("collision") == "collision_failure"
+    assert classify_failure("something else") == "evaluation_error"
+
+
+def test_ab_comparison_adds_collision_failures_on_the_same_placements(model):
+    seam = straight()
+    results = [SimpleNamespace(base_pose=transform((0.0, 0.0, 0.0)), feasible=True)]
+    settings = RobustnessSettings(trials=2, seed=3, max_placements=1)
+    ab = run_robustness_ab_comparison(
+        model,
+        seam,
+        results,
+        settings=settings,
+        collision_checker=AlwaysPathCollision(),
+        restarts=1,
+        max_joint_jump=np.radians(40.0),
+        collision_settings=PathCheckSettings(resolution=0.05),
+    )
+    assert ab.kinematic.successes == 2
+    assert ab.collision.successes == 0
+    assert ab.additional_failures == 2
+    assert ab.collision_failures == 2
+    assert ab.kinematic.collision_enabled is False
+    assert ab.collision.collision_enabled is True
+    assert ab.collision.collision_samples == 8
+    assert np.array_equal(
+        ab.kinematic.reports[0].base_pose, ab.collision.reports[0].base_pose
+    )
+
+
 def test_ranges_and_settings_are_validated():
     with pytest.raises(ValueError, match="lower bound"):
         PerturbationRanges(xyz_m=((0.1, 0.0), (0.0, 0.0), (0.0, 0.0)))
@@ -89,6 +210,8 @@ def test_ranges_and_settings_are_validated():
         RobustnessSettings(required_success_rate=0.0)
     with pytest.raises(ValueError, match="max_placements"):
         RobustnessSettings(max_placements=0)
+    with pytest.raises(ValueError, match="collision"):
+        RobustnessSettings(collision="yes")
 
 
 def test_the_threshold_is_configurable_and_reported():

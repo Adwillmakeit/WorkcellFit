@@ -220,6 +220,32 @@ def test_robustness_rejects_a_reversed_range():
         parse_scenario(document)
 
 
+def test_robustness_collision_flag_follows_the_collision_block():
+    document = minimal()
+    document["path"] = {}
+    document["robustness"] = {"trials": 2}
+    assert parse_scenario(document).robustness.collision is False
+
+    document["collision"] = {}
+    assert parse_scenario(document).robustness.collision is True
+
+    document["robustness"] = {"trials": 2, "collision": False}
+    assert parse_scenario(document).robustness.collision is False
+
+
+def test_robustness_rejects_collision_without_a_collision_block():
+    document = minimal()
+    document["path"] = {}
+    document["robustness"] = {"trials": 2, "collision": True}
+    with pytest.raises(ScenarioError, match="no collision block"):
+        parse_scenario(document)
+
+    document["collision"] = {}
+    document["robustness"] = {"trials": 2, "collision": "yes"}
+    with pytest.raises(ScenarioError, match="true or false"):
+        parse_scenario(document)
+
+
 def test_load_rejects_broken_yaml(tmp_path):
     path = tmp_path / "scenario.yaml"
     path.write_text("seam: [unclosed\n", encoding="utf-8")

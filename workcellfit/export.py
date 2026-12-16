@@ -19,6 +19,8 @@ from pathlib import Path
 from workcellfit.placement import PlacementResult
 from workcellfit.placement.outcome import placement_status
 from workcellfit.robustness import (
+    COLLISION_LABEL,
+    FAILURE_CATEGORIES,
     PRELIMINARY_LABEL,
     STATISTICAL_NOTE,
     PlacementComparison,
@@ -46,6 +48,27 @@ CSV_FIELDS = (
     "collision_refined_samples",
     "min_clearance_m",
     "closest_pair",
+    "collision_enabled",
+    "collision_self_collision",
+    "collision_fixtures",
+    "collision_adaptive",
+    "collision_resolution_rad",
+    "collision_min_resolution_rad",
+    "collision_max_samples",
+    "collision_max_refinements",
+    "collision_clearance_threshold_m",
+)
+
+COLLISION_CONFIG_CSV_FIELDS = (
+    "collision_enabled",
+    "collision_self_collision",
+    "collision_fixtures",
+    "collision_adaptive",
+    "collision_resolution_rad",
+    "collision_min_resolution_rad",
+    "collision_max_samples",
+    "collision_max_refinements",
+    "collision_clearance_threshold_m",
 )
 
 ROBUSTNESS_CSV_FIELDS = (
@@ -66,7 +89,40 @@ ROBUSTNESS_CSV_FIELDS = (
     "ci_high",
     "runtime_s",
     "label",
+    "collision_samples",
+    "collision_refined_samples",
+    "kinematic_failures",
+    "kinematic_failure_pct",
+    "joint_limit_failures",
+    "joint_limit_failure_pct",
+    "path_discontinuity_failures",
+    "path_discontinuity_pct",
+    "collision_failures",
+    "collision_failure_pct",
+    "evaluation_error_failures",
+    "evaluation_error_pct",
+    *COLLISION_CONFIG_CSV_FIELDS,
 )
+
+_CATEGORY_COLUMNS = {
+    "kinematic_failure": ("kinematic_failures", "kinematic_failure_pct"),
+    "joint_limit_failure": (
+        "joint_limit_failures",
+        "joint_limit_failure_pct",
+    ),
+    "path_discontinuity": (
+        "path_discontinuity_failures",
+        "path_discontinuity_pct",
+    ),
+    "collision_failure": (
+        "collision_failures",
+        "collision_failure_pct",
+    ),
+    "evaluation_error": (
+        "evaluation_error_failures",
+        "evaluation_error_pct",
+    ),
+}
 
 DENSE_CSV_FIELDS = (
     "index",
@@ -155,9 +211,100 @@ def _ranges_record(ranges) -> dict:
     }
 
 
+def _sampling_record(settings) -> dict | None:
+    """Collision sampling settings as a JSON-friendly record."""
+    if settings is None:
+        return None
+    return {
+        "resolution_rad": settings.resolution,
+        "adaptive": bool(settings.adaptive),
+        "min_resolution_rad": settings.min_resolution,
+        "max_samples": int(settings.max_samples),
+        "max_refinements": int(settings.max_refinements),
+        "clearance_threshold_m": settings.clearance_threshold,
+    }
+
+
+def collision_document(scenario: Scenario) -> dict:
+    """The scenario collision configuration, including whether it is enabled."""
+    collision = scenario.collision
+    if collision is None:
+        return {
+            "enabled": False,
+            "self_collision": None,
+            "fixtures": [],
+            "sampling": None,
+            "note": "Collision is disabled for this scenario.",
+        }
+    return {
+        "enabled": True,
+        "self_collision": bool(collision.self_collision),
+        "fixtures": [
+            {
+                "name": fixture.name,
+                "size_m": list(fixture.size_m),
+                "xyz_m": list(fixture.xyz),
+                "rpy_deg": [round(math.degrees(value), 6) for value in fixture.rpy_deg],
+                "allow_tool_contact": bool(fixture.allow_tool_contact),
+            }
+            for fixture in collision.fixtures
+        ],
+        "sampling": {
+            "resolution_rad": collision.resolution_rad,
+            "adaptive": bool(collision.adaptive),
+            "min_resolution_rad": collision.min_resolution_rad,
+            "max_samples": int(collision.max_samples),
+            "max_refinements": int(collision.max_refinements),
+            "clearance_threshold_m": collision.clearance_threshold_m,
+        },
+        "note": (
+            "Sampled, not continuous. A thin obstacle can still sit between "
+            "two checked states."
+        ),
+    }
+
+
+def _collision_csv_fields(collision: dict) -> dict:
+    """Flat collision configuration columns for a CSV row."""
+    sampling = collision.get("sampling") or {}
+    fixtures = collision.get("fixtures") or []
+    return {
+        "collision_enabled": collision.get("enabled"),
+        "collision_self_collision": collision.get("self_collision"),
+        "collision_fixtures": json.dumps(fixtures, sort_keys=True) if fixtures else "",
+        "collision_adaptive": sampling.get("adaptive"),
+        "collision_resolution_rad": sampling.get("resolution_rad"),
+        "collision_min_resolution_rad": sampling.get("min_resolution_rad"),
+        "collision_max_samples": sampling.get("max_samples"),
+        "collision_max_refinements": sampling.get("max_refinements"),
+        "collision_clearance_threshold_m": sampling.get("clearance_threshold_m"),
+    }
+
+
+def _category_record(counts: dict[str, int], trials: int) -> dict:
+    return {
+        category: {
+            "count": counts.get(category, 0),
+            "fraction": (
+                round(counts.get(category, 0) / trials, 6) if trials else 0.0
+            ),
+            "percent": (
+                round(100.0 * counts.get(category, 0) / trials, 2)
+                if trials
+                else 0.0
+            ),
+        }
+        for category in FAILURE_CATEGORIES
+    }
+
+
 def robustness_document(comparison: PlacementComparison) -> dict:
     """What was tested, with which ranges, and what came out."""
     settings = comparison.settings
+    collision_enabled = comparison.collision_enabled
+    collision_settings = (
+        comparison.reports[0].collision_settings if comparison.reports else None
+    )
     placements = []
     for index, report in enumerate(comparison.reports):
         low, high = report.success_rate_interval
@@ -178,12 +325,21 @@ def robustness_document(comparison: PlacementComparison) -> dict:
                 },
                 "verdict": report.verdict,
                 "failure_reasons": dict(report.failure_reasons),
+                "failure_categories": _category_record(
+                    report.failure_categories, report.trials
+                ),
+                "collision_enabled": report.collision_enabled,
+                "collision_sampling": _sampling_record(report.collision_settings),
+                "collision_samples": report.collision_samples,
+                "collision_refined_samples": report.collision_refined_samples,
+                "evaluation_errors": dict(report.evaluation_errors),
                 "runtime_s": round(report.runtime_s, 3),
                 "label": report.label,
             }
         )
+    label = COLLISION_LABEL if collision_enabled else PRELIMINARY_LABEL
     return {
-        "label": PRELIMINARY_LABEL,
+        "label": label,
         "statistical_note": STATISTICAL_NOTE,
         "confidence_level": 0.95,
         "seed": settings.seed,
@@ -191,6 +347,13 @@ def robustness_document(comparison: PlacementComparison) -> dict:
         "required_success_rate": settings.required_success_rate,
         "base_ranges": _ranges_record(settings.base),
         "part_ranges": _ranges_record(settings.part),
+        "collision_enabled": collision_enabled,
+        "collision_sampling": _sampling_record(collision_settings),
+        "collision_samples": comparison.collision_samples,
+        "collision_refined_samples": comparison.collision_refined_samples,
+        "failure_categories": _category_record(
+            comparison.failure_categories, comparison.trials
+        ),
         "feasible_placements": comparison.feasible_placements,
         "max_placements": comparison.max_placements,
         "tested_placements": len(placements),
@@ -297,6 +460,8 @@ def results_document(
         checked.append("path_continuity")
     if comparison is not None:
         checked.append("preliminary_robustness")
+        if comparison.collision_enabled:
+            checked.append("robustness_collision")
         not_checked.append("statistical_guarantee")
     if validation is not None:
         # Only claim the check when at least one placement was tested. The
@@ -327,19 +492,12 @@ def results_document(
             "feasible": sum(record["feasible"] for record in records),
         },
         "results": records,
+        "collision": collision_document(scenario),
     }
     if scenario.collision is not None:
         document["collision_sampling"] = {
-            "resolution_rad": scenario.collision.resolution_rad,
-            "adaptive": scenario.collision.adaptive,
-            "min_resolution_rad": scenario.collision.min_resolution_rad,
-            "max_samples": scenario.collision.max_samples,
-            "max_refinements": scenario.collision.max_refinements,
-            "clearance_threshold_m": scenario.collision.clearance_threshold_m,
-            "note": (
-                "Sampled, not continuous. A thin obstacle can still sit between "
-                "two checked states."
-            ),
+            **document["collision"]["sampling"],
+            "note": document["collision"]["note"],
         }
     if comparison is not None:
         document["robustness"] = robustness_document(comparison)
@@ -394,16 +552,33 @@ def write_results(
     )
 
     csv_path = directory / f"{scenario.name}.csv"
-    _write_csv(csv_path, CSV_FIELDS, document["results"])
+    collision_csv = _collision_csv_fields(document["collision"])
+    _write_csv(
+        csv_path,
+        CSV_FIELDS,
+        [{**record, **collision_csv} for record in document["results"]],
+    )
 
     paths = [json_path, csv_path]
     if comparison is not None:
         robustness_path = directory / f"{scenario.name}_robustness.csv"
-        # The interval is nested in the JSON; flatten it for the CSV.
+        # The interval and categories are nested in the JSON; flatten them.
         rows = []
         for record in document["robustness"]["placements"]:
             interval = record["success_rate_interval"]
-            rows.append({**record, "ci_low": interval["low"], "ci_high": interval["high"]})
+            row = {
+                **record,
+                "ci_low": interval["low"],
+                "ci_high": interval["high"],
+                **collision_csv,
+                "collision_enabled": record["collision_enabled"],
+            }
+            categories = record["failure_categories"]
+            for category, (count_field, percent_field) in _CATEGORY_COLUMNS.items():
+                entry = categories.get(category, {"count": 0, "percent": 0.0})
+                row[count_field] = entry["count"]
+                row[percent_field] = entry["percent"]
+            rows.append(row)
         _write_csv(robustness_path, ROBUSTNESS_CSV_FIELDS, rows)
         paths.append(robustness_path)
     if validation is not None:

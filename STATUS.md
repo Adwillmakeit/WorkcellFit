@@ -22,7 +22,7 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 | Collision screening (convex hulls, boxes) | `collision/` | `test_collision.py` | `collision_seam.yaml` | conservative hulls; simplified boxes; not industrially validated |
 | Convex distance against analytic formulas | `collision/gjk.py` | `test_collision_ground_truth.py` | 37 deterministic cases | only boxes, tetrahedron and octahedron cases with a closed form; not the mesh hulls |
 | GJK cross-check against Python-FCL | `collision/crosscheck.py` | `test_collision_fcl.py` (skips without FCL) | `scripts/collision_validation.py` | validation-only extra; same hulls in both engines, so it checks arithmetic, not geometry |
-| Sampled path collision, uniform or adaptive | `collision/scene.py` | `test_collision.py` | `collision_seam.yaml`, `scripts/path_collision_demo.py` | sampled, not continuous; `max_samples` can make the step coarser than `resolution` |
+| Sampled path collision, uniform or adaptive | `collision/scene.py` | `test_collision.py` | `collision_seam.yaml`, `scripts/path_collision_demo.py` | sampled, not continuous; `max_samples` can make the step coarser than `resolution`; base pose now places the robot in the world frame |
 | Shared outcome labels for grid and export | `placement/outcome.py` | `test_collision.py` | grid and JSON/CSV | four labels only; a mixed failure is labelled by the stated reason |
 | Per-waypoint feasibility, joint margin | `placement/feasibility.py` | `test_placement.py` | `straight_seam.yaml` | reach and limits only |
 | Collision on the move between waypoints | `placement/feasibility.py` | `test_collision.py` | page and `collision_seam.yaml` | one collision checker call per solved segment; sampled |
@@ -36,9 +36,38 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 
 | Feature | Module | Test | Example | Limit |
 | --- | --- | --- | --- | --- |
-| Monte Carlo robustness and Wilson interval | `robustness.py` | `test_robustness.py` | `robust_path_seam.yaml`, `robust_compare.yaml` | kinematic only; base and part pose move; collision not tested in the examples; interval is approximate |
+| Monte Carlo robustness, failure categories and Wilson interval | `robustness.py` | `test_robustness.py` | `robust_path_seam.yaml`, `robust_compare.yaml`, `robust_collision_demo.yaml`, `scripts/robustness_collision_compare.py` | sampled path check; optional sampled collision per trial; kinematic-only mode kept with `robustness.collision: false`; base and part pose move; interval is approximate; pass rate is observed, not a reliability guarantee |
 | Dense continuity check and tool deviation | `validation.py` | `test_validation.py` | `path_seam.yaml` | a pass is evidence at one spacing, not a proof; capped placements |
 | Live base grid, cell details, sampling line | `web/` | none | `python -m workcellfit.web` | grid and collision detail observed in a browser (see `BENCHMARKS.md`); state reset after a failed run still untested; only manipulability is an overlay |
+
+## Collision-enabled robustness evidence
+
+This change adds collision to robustness trials and compares
+kinematic-only and collision-enabled runs on the same placements, ranges and
+seed (`scripts/robustness_collision_compare.py`).
+
+| Measure | Kinematic only | Kinematic + collision |
+| --- | ---: | ---: |
+| Scenario | `robust_collision_demo.yaml` | `robust_collision_demo.yaml` |
+| Trials, seed 20261216 | 100 | 100 |
+| Successes | 100 (100.0%) | 61 (61.0%) |
+| Additional failures caused by collision | — | 39 (39.0%) |
+| Failure categories | all zero | 39 `collision_failure`; other four zero |
+| Collision samples evaluated | 0 | 2079 (1530 refined) |
+| Runtime | 19.915 s | 314.482 s (15.79x) |
+
+`scenarios/robust_collision_demo.yaml` is the example: the nominal grid shows
+x = -0.2 and x = -0.1 m as `collision_failure` (red) and x = 0.0 m as
+`feasible` (green). At x = 0.0 m the placement is kinematically robust
+(100/100) but loses feasibility with collision enabled (61/100). The existing
+coloured grid and the JSON/CSV reports use the same outcome labels; collision
+configuration, sampling settings and enabled/disabled state are exported.
+
+Known limitations: collision is sampled, not continuous; robot links are
+convex hulls and the fixture is a box; 100 trials, one placement and one seed
+give an approximate interval and no guarantee of real-world reliability; the
+runtime ratio is specific to this near-boundary fixture and adaptive settings.
+Details and the full method are in `BENCHMARKS.md` section 6.
 
 ## Collision validation evidence
 
@@ -96,7 +125,7 @@ poses. 82 pairs, 3 fixed seeds:
 | Second robot | UR10e only |
 | Suggested fixes for a failure | reasons, pairs and sample locations exist; no advice |
 | Clearance and robustness overlays on the grid | the grid colours by outcome and manipulability; clearance is reported per candidate but not painted; robustness is not sent to the page |
-| Larger benchmark suite (10 to 20 scenarios) | five example scenarios and a five-row record exist in `BENCHMARKS.md` |
+| Larger benchmark suite (10 to 20 scenarios) | six example scenarios and the measured records in `BENCHMARKS.md` |
 | Tolerated-error radius | the interval is reported, not a radius |
 | Cycle time, dynamics, safety | out of scope |
 

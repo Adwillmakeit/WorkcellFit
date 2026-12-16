@@ -24,7 +24,7 @@ safety, and collision results are sampled, not continuous.
 | Per-waypoint feasibility and joint-limit margin | Implemented |
 | Path-continuous IK (layered graph + dynamic programming) | Implemented |
 | Dense continuity re-check and tool-deviation report | Partially implemented |
-| Monte Carlo robustness with a 95% interval | Partially implemented |
+| Monte Carlo robustness with a 95% interval and optional sampled collision | Partially implemented |
 | Collision screening (convex hulls, boxes, sampled path) | Implemented; distance checked against analytic cases and Python-FCL |
 | Work-angle / travel-angle cone | Unimplemented |
 | Reachability map, optimizer, second robot | Unimplemented |
@@ -151,9 +151,16 @@ the path-continuous check.
   the joints interpolate. A large value means the waypoint spacing is too coarse
   for a process that must keep the tool on the seam.
 - **Robustness.** The base and part poses move by uniform offsets, and the
-  whole path check runs again. The report gives the observed success rate and a
-  95% Wilson interval. The interval assumes independent trials, so it is
-  approximate; the threshold is an acceptance rule, not a guarantee.
+  whole path check runs again. When a `collision` block is present, every trial
+  also runs the sampled collision check; `robustness.collision: false` keeps a
+  kinematic-only comparison. Each failed trial is put in one category
+  (`kinematic_failure`, `joint_limit_failure`, `path_discontinuity`,
+  `collision_failure`, `evaluation_error`) by its first blocking reason. The
+  report gives the observed success rate, the category counts and a 95% Wilson
+  interval. The interval assumes independent trials, so it is approximate;
+  the threshold is an acceptance rule, not a guarantee. The JSON and CSV
+  exports state whether collision was enabled and include the collision
+  configuration and sampling settings.
 
 Limits that matter:
 
@@ -183,6 +190,18 @@ runs the tests, runs the collision cross-check when python-fcl is present, and
 parses every file in `scenarios/`. It returns 0 only when every step passes.
 Results are in `BENCHMARKS.md` section 5.
 
+Compare kinematic-only and collision-enabled robustness on the same samples:
+
+```bash
+python scripts/robustness_collision_compare.py scenarios/robust_collision_demo.yaml \
+    --json results/robust_collision_experiment.json
+```
+
+The result is in `BENCHMARKS.md` section 6. `scenarios/robust_collision_demo.yaml`
+is the example where a placement is kinematically robust but loses feasibility
+when collision is enabled; its grid shows the same colour labels in the
+viewer and in the JSON/CSV reports.
+
 The suite covers transforms, forward kinematics against a closed-form planar
 arm, the Jacobian against finite differences, IK round trips, UR10e link
 lengths and reach, scenario parsing, path continuity, robustness, dense
@@ -201,7 +220,7 @@ workcellfit/
   tasks/        seam and free-spin sampling
   pathik.py     layered graph + dynamic programming
   validation.py dense re-check and tool deviation
-  robustness.py Monte Carlo re-check and interval
+  robustness.py Monte Carlo re-check, optional collision and interval
   scenario.py   YAML scenario parsing
   cli.py        command line
   export.py     JSON and CSV

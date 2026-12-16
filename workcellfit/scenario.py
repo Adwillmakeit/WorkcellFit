@@ -5,9 +5,10 @@ frame, a base grid, and the feasibility settings. Unknown keys are an error,
 not silently ignored, so a typo cannot change a result without a warning.
 Units are metres and degrees, as in the plan.
 
-What a scenario cannot say yet: collision geometry, fixtures, uncertainty and
-the work-angle cone. Those stages are not implemented (PROJECT.md 16.4), so
-the loader rejects their keys instead of pretending to use them.
+A scenario can enable collision with box fixtures and path-sampling settings,
+and can add robustness trials and a dense validation check. The work-angle
+cone is still not implemented, so the loader rejects its keys instead of
+pretending to use them.
 """
 
 from __future__ import annotations
@@ -297,6 +298,10 @@ def _build(scenario: dict) -> Scenario:
     seed = _integer(run.get("seed", 0), "run.seed", 0, 2**32 - 1)
     restarts = _integer(run.get("restarts", 3), "run.restarts", 1, 12)
 
+    collision = None
+    if "collision" in scenario:
+        collision = _collision_settings(scenario["collision"])
+
     robustness = None
     if "robustness" in scenario:
         # Robustness re-checks the path, so the path stage must be active.
@@ -305,7 +310,9 @@ def _build(scenario: dict) -> Scenario:
                 "a robustness block needs a path block: robustness re-checks "
                 "path-continuous feasibility"
             )
-        robustness = _robustness_settings(scenario["robustness"], seed)
+        robustness = _robustness_settings(
+            scenario["robustness"], seed, has_collision=collision is not None
+        )
 
     validation = None
     if "validation" in scenario:
@@ -316,10 +323,6 @@ def _build(scenario: dict) -> Scenario:
                 "re-runs the path-continuous check"
             )
         validation = _validation_settings(scenario["validation"])
-
-    collision = None
-    if "collision" in scenario:
-        collision = _collision_settings(scenario["collision"])
 
     return Scenario(
         name=name,
@@ -353,7 +356,9 @@ def _path_settings(value: Any) -> PathSettings:
         raise ScenarioError(str(exc)) from None
 
 
-def _robustness_settings(value: Any, default_seed: int) -> RobustnessSettings:
+def _robustness_settings(
+    value: Any, default_seed: int, *, has_collision: bool = False
+) -> RobustnessSettings:
     spec = _mapping(
         value,
         "robustness",
@@ -364,8 +369,20 @@ def _robustness_settings(value: Any, default_seed: int) -> RobustnessSettings:
             "max_placements",
             "base",
             "part",
+            "collision",
         ),
     )
+    if "collision" in spec:
+        use_collision = spec["collision"]
+        if not isinstance(use_collision, bool):
+            raise ScenarioError("robustness.collision must be true or false")
+        if use_collision and not has_collision:
+            raise ScenarioError(
+                "robustness.collision is true but the scenario has no collision block"
+            )
+    else:
+        # Collision runs when the scenario defines a collision block.
+        use_collision = has_collision
     try:
         return RobustnessSettings(
             trials=_integer(spec.get("trials", 50), "robustness.trials", 1, 10000),
@@ -381,6 +398,7 @@ def _robustness_settings(value: Any, default_seed: int) -> RobustnessSettings:
             ),
             base=_perturbation(spec.get("base"), "robustness.base"),
             part=_perturbation(spec.get("part"), "robustness.part"),
+            collision=use_collision,
         )
     except ValueError as exc:
         raise ScenarioError(str(exc)) from None

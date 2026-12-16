@@ -112,6 +112,24 @@ def test_intended_tool_contact_ignored(ur10e, collision_model):
     assert not any("workpiece:wrist_3_link" in c for c in collisions)
 
 
+def test_base_pose_places_robot_in_world_for_collision(ur10e, collision_model):
+    q = np.zeros(ur10e.dof)
+    state = forward_kinematics(ur10e, q)
+    shoulder = state.link_frames[1][:3, 3]
+    box = make_box((0.12, 0.12, 0.12))
+    vertices = transform_vertices(box.vertices, transform(tuple(shoulder)))
+    checker = CollisionChecker(
+        model=ur10e,
+        robot=collision_model,
+        obstacles=(Obstacle(name="column", vertices=vertices),),
+        self_collision=False,
+    )
+    assert any(pair.startswith("column:") for pair in checker.check_state(state))
+    moved = transform((0.5, 0.0, 0.0))
+    assert checker.check_state(state, base_pose=moved) == []
+    assert checker.check_q(q, base_pose=moved) == []
+
+
 def test_collision_along_path(ur10e, collision_model):
     # A fixture that collides with the base makes every path collide.
     obstacle = Obstacle(name="block", vertices=make_box((2.0, 2.0, 2.0)).vertices)
