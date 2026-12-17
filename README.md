@@ -16,6 +16,11 @@ constraints. It does not check cycle time or safety. Collision and process
 tolerances are sampled, not continuous, and the welding checks are not
 industrial welding validation.
 
+![WorkcellFit local browser viewer](docs/screenshots/viewer-overview.png)
+
+*The local browser viewer. It checks one typed seam, one base pose or a base
+grid, with optional collision against one table box.*
+
 ## Status
 
 | Area | State |
@@ -60,6 +65,19 @@ python -m pip install -e ".[dev]"
 python -m workcellfit scenarios/path_seam.yaml --out results
 python -m pytest
 ```
+
+More example scenarios:
+
+```bash
+python -m workcellfit scenarios/straight_seam.yaml --out results
+python -m workcellfit scenarios/collision_seam.yaml --out results
+python -m workcellfit scenarios/robust_collision_demo.yaml --out results
+python -m workcellfit scenarios/welding_seam.yaml --out results
+python -m workcellfit scenarios/welding_orientation_failure.yaml --out results
+```
+
+Each run writes JSON and CSV files under `results/`. `results/` is ignored by
+Git.
 
 The UR10e description lives in the repository, not inside the Python package.
 Run the tool from the clone, or pass `--robot-dir` with a description folder.
@@ -156,6 +174,32 @@ TCP pointing direction; surface normal is the outward normal, projected
 perpendicular to the seam travel tangent. Exact signs and formulas are in
 `PROJECT.md` section 16.15 and in each exported `process.conventions` block.
 
+## Local browser viewer
+
+Start the local server from the project root:
+
+```bash
+python -m workcellfit.web
+```
+
+Then open `http://127.0.0.1:8000/` in a browser. Use `--port` to change the
+port and `--open` to open the browser automatically:
+
+```bash
+python -m workcellfit.web --host 127.0.0.1 --port 8000 --open
+```
+
+**Current viewer scope.** The browser page accepts one seam, one base pose or
+a base grid, and one table box for optional collision checking. The engine
+supports YAML scenario loading and welding process constraints, but these are
+not yet integrated into the browser interface:
+
+- The viewer cannot load a YAML scenario file; values are typed into the form.
+- The viewer does not send or apply a `process:` block. Welding orientation
+  constraints and `orientation_failure` results are available only through
+the CLI and its JSON/CSV exports.
+- Robustness and dense-validation results are not shown in the viewer.
+
 ## What is checked, and how well
 
 - **Reach and joint limits.** A waypoint passes when one sampled torch frame has
@@ -203,6 +247,25 @@ Limits that matter:
   discontinuity; it does not prove that none exists.
 - The DH cross-check in the tests uses numbers from the same URDF data. There
   is no third-party oracle yet (`roboticstoolbox-python` is an optional extra).
+- The web viewer covers only part of the engine (see "Local browser viewer").
+
+## Validation results
+
+Measured numbers, settings and the commands to repeat them are in
+`BENCHMARKS.md`.
+
+| Check | Result |
+| --- | --- |
+| Local check (`python scripts/check.py`) | Compile, ruff, tests and all eight scenario files parse; 225 passed, 1 skipped (the optional Python-FCL test, because `python-fcl` is not installed) |
+| Convex distance against analytic formulas | 37 deterministic cases match the closed form within numerical round-off |
+| GJK against Python-FCL 0.7.0.11 | 82 pairs; 78 agree on the label; the 4 differences are exact-touch contact; 0 false negatives; maximum clearance error 5.6e-17 m |
+| Collision-enabled robustness (`robust_collision_demo.yaml`, 100 trials, seed 20261216) | Kinematic only: 100/100; with collision: 61/100, with 39 `collision_failure` trials |
+| Welding constraints (`welding_seam.yaml`, `welding_orientation_failure.yaml`) | 2 of 3 and 1 of 2 base candidates feasible; the others fail with reason `orientation` |
+| Adaptive sampling demo (`scripts/path_collision_demo.py`) | Uniform 0.100 rad misses the collision; adaptive 0.100 rad and uniform 0.050 rad find it |
+
+These results come from one machine, one robot (UR10e) and synthetic
+scenarios. They are evidence for this implementation, not a guarantee for a
+real cell.
 
 ## Checks
 
@@ -237,7 +300,36 @@ arm, the Jacobian against finite differences, IK round trips, UR10e link
 lengths and reach, scenario parsing, path continuity, robustness, dense
 validation and the example scenarios.
 
-The local viewer is frozen. Start it with `python -m workcellfit.web`.
+## Technologies
+
+- Python 3.11, NumPy and SciPy for numerics, PyYAML for scenario files.
+- Own forward kinematics, geometric Jacobian, damped-least-squares IK, GJK
+  distance and path-continuous IK over a layered graph. No robotics or
+  collision library is used at runtime.
+- Standard-library HTTP server and plain HTML, CSS and JavaScript for the
+  local viewer. No front-end framework and no build step.
+- pytest and ruff for development; GitHub Actions CI on Ubuntu and Windows
+  (`.github/workflows/ci.yml`).
+- Optional extras: `python-fcl` for independent collision cross-checks,
+  `roboticstoolbox-python` as a test oracle (not installed), `matplotlib`
+  (no module imports it yet), `pybullet` (not used).
+
+## Architecture
+
+A run moves through these stages:
+
+1. `robots/` loads the UR10e URDF/XACRO description and joint limits.
+2. `tasks/` turns the seam into waypoint frames with sampled spin. When a
+   `process:` block is present, `processes/` supplies sampled acceptable tool
+   axes.
+3. `placement/` checks each base pose on the grid per waypoint (reach and
+   joint-limit margin), with optional sampled collision from `collision/`.
+4. `pathik.py` solves path-continuous IK on a layered graph of IK solutions
+   per waypoint, joined when no joint jumps more than the limit.
+5. `validation.py` re-checks feasible placements on a denser seam;
+   `robustness.py` perturbs base and part poses and re-runs the check.
+6. `scenario.py`, `cli.py` and `export.py` parse input, run the pipeline and
+   write JSON/CSV with explicit checked and not-checked lists.
 
 ## Layout
 

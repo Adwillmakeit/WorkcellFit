@@ -9,3 +9,7 @@ htmlcov/
 build/
 dist/
 results/
+.env
+.env.*
+.DS_Store
+Thumbs.db
