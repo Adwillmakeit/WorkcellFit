@@ -42,8 +42,8 @@ industrial welding validation.
 | UR10e model from the pinned ROS-Industrial description | Implemented |
 | Per-waypoint feasibility and joint-limit margin | Implemented |
 | Path-continuous IK (layered graph + dynamic programming) | Implemented |
-| Dense continuity re-check and tool-deviation report | Partially implemented |
-| Monte Carlo robustness with a 95% interval and optional sampled collision | Partially implemented |
+| Dense continuity re-check and tool-deviation report | Implemented; sampled at one spacing, not a proof |
+| Monte Carlo robustness with a 95% interval and optional sampled collision | Implemented; sampled trials, approximate interval, observed pass rate |
 | Collision screening (convex hulls, boxes, sampled path) | Implemented; distance checked against analytic cases and Python-FCL |
 | Welding work-angle / travel-angle constraints | Implemented; sampled angular grid, not industrial welding validation |
 | YAML scenarios, CLI, JSON and CSV export | Implemented |

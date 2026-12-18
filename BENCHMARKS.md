@@ -480,9 +480,10 @@ returned the same data, so the label is not a separate drawing.
   welding validation was done.
 - FK, Jacobian and IK are cross-checked against Robotics Toolbox for Python
   in section 12, with the scope limits stated there. The repository CI
-  workflow ran on `master` at commit `3841f66` and passed; the v1 branch was
-  checked locally with `scripts/check.py` before the final report and was not
-  pushed.
+  workflow ran on `master` at commit `3841f66` and passed. The v1 product,
+  independent validation and documentation refresh were later integrated into
+  `master` and pushed; `scripts/check.py` passed locally before that push
+  (250 passed, 2 optional tests skipped).
 - These numbers are for one robot, one machine and synthetic geometry. They
   are not an industrial validation and not a safety claim.
 

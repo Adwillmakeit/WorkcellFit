@@ -38,13 +38,13 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 | Browser robustness, dense validation and over-limit handling | `web/service.py`, `web/server.py` | `test_web.py` | robustness and dense buttons on `robust_collision_demo.yaml`, `path_seam.yaml` | limits enforced; trial counts never silently reduced; no estimated completion percentage |
 | Deployment support: `PORT`/host env, `/api/health`, request limits, Render blueprint, Dockerfile | `web/server.py`, `web/scenarios.py`, `render.yaml`, `Dockerfile`, `DEPLOYMENT.md` | `test_web.py` HTTP tests | `DEPLOYMENT.md` | prepared and checked locally; not publicly deployed; Docker build not tested on this machine |
 | Free-spin sensitivity measurement | `scripts/spin_sensitivity.py` | not a test | script run | numbers are machine-specific |
+| Monte Carlo robustness, failure categories and Wilson interval | `robustness.py` | `test_robustness.py` | `robust_path_seam.yaml`, `robust_compare.yaml`, `robust_collision_demo.yaml`, `scripts/robustness_collision_compare.py` | sampled path check; optional sampled collision per trial; kinematic-only mode kept with `robustness.collision: false`; base and part pose move; process orientation failure is reported as `orientation_failure`; interval is approximate; pass rate is observed, not a reliability guarantee |
+| Dense continuity check and tool deviation | `validation.py` | `test_validation.py` | `path_seam.yaml` | a pass is evidence at one spacing, not a proof; capped placements |
 
 ## Partially implemented
 
 | Feature | Module | Test | Example | Limit |
 | --- | --- | --- | --- | --- |
-| Monte Carlo robustness, failure categories and Wilson interval | `robustness.py` | `test_robustness.py` | `robust_path_seam.yaml`, `robust_compare.yaml`, `robust_collision_demo.yaml`, `scripts/robustness_collision_compare.py` | sampled path check; optional sampled collision per trial; kinematic-only mode kept with `robustness.collision: false`; base and part pose move; process orientation failure is reported as `orientation_failure`; interval is approximate; pass rate is observed, not a reliability guarantee |
-| Dense continuity check and tool deviation | `validation.py` | `test_validation.py` | `path_seam.yaml` | a pass is evidence at one spacing, not a proof; capped placements |
 | Legacy typed-form endpoints (`/api/evaluate`, `/api/search`) | `web/server.py` | `test_web.py` | compatibility only | the page now uses the scenario API; the legacy path does not include process, robustness or dense checks |
 
 ## Welding constraint evidence
@@ -144,7 +144,10 @@ comparisons covered `welding_seam.yaml`, `welding_orientation_failure.yaml`,
 
 GitHub Actions run 50117044099 on `master` at commit `3841f66` completed with
 conclusion **success** (Ubuntu and Windows, Python 3.11). The repository now
-has a remote at `https://github.com/Adwillmakeit/WorkcellFit`.
+has a remote at `https://github.com/Adwillmakeit/WorkcellFit`. The v1 product,
+independent validation and documentation refresh were later integrated into
+`master` and pushed; the same project check passed locally before the push
+(250 passed, 2 optional tests skipped).
 
 ## Collision validation evidence
 
