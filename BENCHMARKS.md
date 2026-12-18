@@ -9,7 +9,9 @@ A benchmark shows what the code did on one machine. It is not a guarantee for
 another cell, robot or computer. Collision results are sampled, never
 continuous.
 
-**Commit:** `cab77ae` (welding process constraints) on top of `c81eac5`
+**Commit:** `474d228` (independent FK, Jacobian and IK validation) on top of
+`abd12d0` (v1 docs), `b15467d`, `3542798`, `2fc7128` (v1 browser application
+and API), `cab77ae` (welding process constraints), `c81eac5`
 (collision-enabled robustness), `e8dba7a` (collision validation) and `87c697d`
 (adaptive sampling). Each benchmark record names the commit it was measured on.
 
@@ -59,7 +61,7 @@ Run any row with:
 The failure categories in the whole engine are the outcome labels
 (`feasible`, `kinematic_failure`, `collision_failure`, `orientation_failure`,
 `unevaluated`) plus the failure reasons `unreachable`, `joint_limit`,
-`collision`, `discontinuous` and `orientation`. The first six example scenarios
+`collision`, `discontinuous` and `orientation`. The first five example scenarios
 above have no failures; the failure paths are exercised by the unit tests and
 by the demonstrations below.
 
@@ -559,7 +561,17 @@ for the page and `/api/scenarios`.
 
 Screenshots are stored in `docs/screenshots/v1/`: `01-welding-grid.png`,
 `02-orientation-failure.png`, `03-collision-seam.png`, `04-robustness.png`,
-`05-dense-validation.png`, `06-narrow-viewport.png`.
+`05-dense-validation.png`, `06-narrow-viewport.png` and the evidence figure
+`07-fk-ik-validation.png` (drawn from `results/kinematics_validation.json`, not
+a browser screenshot).
+
+Screenshots 01 to 06 were refreshed on 18 December 2026 from the real page at
+commit `474d228` at 1440 px (420 px for the narrow view). The fresh
+`robust_collision_demo.yaml` robustness capture with 20 trials, seed 20261216
+and collision on again showed 13 of 20 successes (65.0%), 95% Wilson interval
+43.3%–81.9%, 7 `collision_failure` trials and 477 samples (360 refined). In
+that run the page reported 59.24 s; the earlier row above recorded 71.5 s
+under parallel load. Different wall times do not change the trial results.
 
 These numbers are from one machine, one robot and synthetic scenarios. They
 are evidence for this implementation, not a guarantee for a real cell.
@@ -597,3 +609,8 @@ All eight report checks passed and the script exit code was 0. No engine
 code was changed and no tolerance was loosened. The optional comparison
 tests (`tests/test_kinematics_oracle.py`) pass in the oracle environment and
 skip in the normal project environment.
+
+Evidence figure: `docs/screenshots/v1/07-fk-ik-validation.png`, drawn from
+`results/kinematics_validation.json` (worst error against acceptance limit
+and IK outcomes). The collision validation method and limits are in
+`docs/COLLISION_VALIDATION.md`.

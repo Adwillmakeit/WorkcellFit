@@ -24,7 +24,7 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 | Inverse kinematics against independently generated targets | `kinematics/crosscheck.py` | `test_kinematics_oracle.py` (skips without Robotic Toolbox) | `scripts/kinematics_validation.py` | numeric solver; 83/86 reachable targets at defaults; 3 near-singular failed searches; unreachability only proven outside the reach bound |
 | Collision screening (convex hulls, boxes) | `collision/` | `test_collision.py` | `collision_seam.yaml` | conservative hulls; simplified boxes; not industrially validated |
 | Convex distance against analytic formulas | `collision/gjk.py` | `test_collision_ground_truth.py` | 37 deterministic cases | only boxes, tetrahedron and octahedron cases with a closed form; not the mesh hulls |
-| GJK cross-check against Python-FCL | `collision/crosscheck.py` | `test_collision_fcl.py` (skips without FCL) | `scripts/collision_validation.py` | validation-only extra; same hulls in both engines, so it checks arithmetic, not geometry |
+| GJK cross-check against Python-FCL | `collision/crosscheck.py` | `test_collision_fcl.py` (skips without FCL) | `scripts/collision_validation.py`, `docs/COLLISION_VALIDATION.md` | validation-only extra; same hulls in both engines, so it checks arithmetic, not geometry |
 | Sampled path collision, uniform or adaptive | `collision/scene.py` | `test_collision.py` | `collision_seam.yaml`, `scripts/path_collision_demo.py` | sampled, not continuous; `max_samples` can make the step coarser than `resolution`; base pose now places the robot in the world frame |
 | Shared outcome labels for grid and export | `placement/outcome.py` | `test_collision.py` | grid and JSON/CSV | four labels only; a mixed failure is labelled by the stated reason |
 | Per-waypoint feasibility, joint margin | `placement/feasibility.py` | `test_placement.py` | `straight_seam.yaml` | reach and limits only |
@@ -114,7 +114,7 @@ exception was reported by the page during the run.
 | `collision_seam.yaml` grid and inspect | 1 of 1 feasible; collision passed with 9 state samples and 20.7 mm closest clearance; process orientation not applicable; path continuity passed |
 | `welding_orientation_failure.yaml` grid and inspect | 1 of 2 feasible; x = 450 mm failed process orientation at waypoint 1 |
 | `robust_collision_demo.yaml` grid | 1 of 3 feasible; 2 collision failures; x = 0 feasible; collision checked, process orientation not applicable |
-| `robust_collision_demo.yaml` robustness from the page, 20 trials, seed 20261216, collision on | 1 placement tested; 13 of 20 successful (65.0 %); 95 % Wilson interval 43.3 % to 81.9 %; 7 `collision_failure` (35.0 %), other categories 0; 477 collision samples (360 refined); verdict fail against 95 %; collision enabled yes, process enabled no; ranges and seed shown; runtime 71.5 s under parallel load |
+| `robust_collision_demo.yaml` robustness from the page, 20 trials, seed 20261216, collision on | 1 placement tested; 13 of 20 successful (65.0 %); 95 % Wilson interval 43.3 % to 81.9 %; 7 `collision_failure` (35.0 %), other categories 0; 477 collision samples (360 refined); verdict fail against 95 %; collision enabled yes, process enabled no; ranges and seed shown; runtime 59.24 s in the 18 December 2026 capture (71.5 s in an earlier capture under parallel load) |
 | Cell detail after robustness | Base x = 0, y = 0 now shows robustness failed, while still feasible for the nominal path |
 | `path_seam.yaml` dense check from the page | 1 of 1 feasible placement tested, dense factor 4, 3 to 9 waypoints, verdict pass, max joint step 2.86°, tool deviation 0.209 mm / 0.000° |
 | Error handling | Empty base x shows `"x" needs a number`; 1000 trials shows a clear limit error; server rejects body over 32 KiB with HTTP 413 and bad JSON with HTTP 400 |
@@ -123,14 +123,16 @@ exception was reported by the page during the run.
 | CLI parity | All four key scenario grids match the CLI export candidate by candidate (3 + 2 + 1 + 3 candidates); the full 100-trial robustness run is compared in `BENCHMARKS.md` section 11 |
 | Clean-clone install | A new local clone of `feature/v1-product`, a new virtual environment and `pip install -e ".[dev]"` installed cleanly; the CLI exited 0 on `welding_orientation_failure.yaml`; the web server returned health `status: ok` with 8 scenarios and HTTP 200 for the page and `/api/scenarios` |
 
-Screenshots are in `docs/screenshots/v1/`:
+Screenshots are in `docs/screenshots/v1/`. Screenshots 01 to 06 were
+re-captured on 18 December 2026 from the real page at commit `474d228`:
 
 - `01-welding-grid.png`: scenario setup, plan view, grid and feasible bases.
-- `02-orientation-failure.png`: grid cell inspection and orientation failure explanation.
+- `02-orientation-failure.png`: placement result and orientation failure explanation.
 - `03-collision-seam.png`: collision passed with sample count and clearance.
 - `04-robustness.png`: robustness totals, interval, failure categories and ranges.
 - `05-dense-validation.png`: dense continuity result.
 - `06-narrow-viewport.png`: 420 px layout.
+- `07-fk-ik-validation.png`: evidence figure drawn from `results/kinematics_validation.json` (not a browser screenshot).
 
 CLI parity is checked by running the CLI with `--out` and comparing the
 JSON records with the API grid stream and robustness endpoint (same seed,
@@ -146,7 +148,9 @@ has a remote at `https://github.com/Adwillmakeit/WorkcellFit`.
 
 ## Collision validation evidence
 
-Three kinds of evidence exist. They are not interchangeable.
+The full method, commands and scope limits are in
+`docs/COLLISION_VALIDATION.md`. Three kinds of evidence exist. They are not
+interchangeable.
 
 **Analytically validated.** The expected value comes from a formula or a
 direct vertex calculation in the test itself. 37 cases in
@@ -188,7 +192,8 @@ Reference: `roboticstoolbox-python` 1.5.0 (spatialmath 1.1.19, xacrodoc
 pinned UR10e xacro independently and loads it with its own URDF parser and FK.
 The project environment does not need the oracle. The full method, commands
 and limitations are in `docs/FK_IK_VALIDATION.md`; measurements are in
-`BENCHMARKS.md` section 12.
+`BENCHMARKS.md` section 12, and the evidence figure is
+`docs/screenshots/v1/07-fk-ik-validation.png`.
 
 | Part | Result |
 | --- | --- |
@@ -221,7 +226,7 @@ and limitations are in `docs/FK_IK_VALIDATION.md`; measurements are in
 | Second robot | UR10e only |
 | Suggested fixes for a failure | reasons, pairs and sample locations exist; no advice |
 | Clearance and robustness overlays on the grid | the grid colours by outcome and manipulability; clearance is reported per candidate but not painted; robustness results are shown in the robustness card and attached to cell inspection, but are not a grid colour |
-| Larger benchmark suite (10 to 20 scenarios) | six example scenarios and the measured records in `BENCHMARKS.md` |
+| Larger benchmark suite (10 to 20 scenarios) | eight example scenarios and the measured records in `BENCHMARKS.md` |
 | Tolerated-error radius | the interval is reported, not a radius |
 | Cycle time, dynamics, safety | out of scope |
 

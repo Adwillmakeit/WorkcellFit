@@ -1,6 +1,11 @@
 # WorkcellFit
 
-**WorkcellFit v1** answers one engineering question for a fixed welding robot:
+**WorkcellFit v1** is a local Python engine and browser application that finds
+robot base placements for a welding seam that stay reachable in one continuous
+motion, with optional sampled collision, welding orientation, robustness and
+dense path checks.
+
+WorkcellFit answers one engineering question for a fixed welding robot:
 **where can the base be mounted so that a whole seam is reachable in one
 continuous motion?** It searches a grid of base poses (x, y, z, yaw), solves
 inverse kinematics for each seam waypoint, builds a layered graph of the IK
@@ -20,7 +25,7 @@ page only displays what the engine returns.
 
 *The v1 browser application after a grid search of `welding_seam.yaml`: the
 scenario configuration, enabled constraints, plan view, grid and feasible
-bases are visible together.*
+bases are visible together. Captured from the real page on 18 December 2026.*
 
 The tool is a **screening aid**. It checks kinematics, optional sampled
 collision against convex hulls and boxes, and optional welding orientation
@@ -49,6 +54,18 @@ industrial welding validation.
 
 `STATUS.md` gives the state of every feature, with its test and example.
 The five states are defined in `AGENTS.md`.
+
+## Documentation
+
+| Document | What it covers |
+| --- | --- |
+| [`docs/FK_IK_VALIDATION.md`](docs/FK_IK_VALIDATION.md) | Independent FK, Jacobian and IK validation against Robotics Toolbox 1.5.0: method, datasets, results and limits. |
+| [`docs/COLLISION_VALIDATION.md`](docs/COLLISION_VALIDATION.md) | Collision distance against closed-form cases and Python-FCL, and what that does not prove. |
+| [`PROJECT.md`](PROJECT.md) | Original design record, mathematics, locked decisions and current architecture notes. |
+| [`BENCHMARKS.md`](BENCHMARKS.md) | Measured runs, settings, runtimes, reproducibility commands and browser/API parity. |
+| [`STATUS.md`](STATUS.md) | Feature status table with tests, examples and limits. |
+| [`DEPLOYMENT.md`](DEPLOYMENT.md) | Hosting options, environment variables, limits and safety measures. |
+| [`AGENTS.md`](AGENTS.md) | Contributor guide, conventions and testing rules. |
 
 Collision screening runs locally without PyBullet: link meshes become convex
 hulls, fixtures are boxes, and GJK gives the distance (see `PROJECT.md` 16.4).
@@ -94,8 +111,9 @@ python -m workcellfit.web --open
 ```
 
 `python scripts/check.py` compiles the sources, runs `ruff` when installed,
-runs the test suite, runs the collision cross-check when Python-FCL is present
-and parses every file in `scenarios/`. It returns 0 only when every step passes.
+runs the test suite, runs the collision cross-check when Python-FCL is present,
+runs the FK/Jacobian/IK validation when Robotics Toolbox is present and parses
+every file in `scenarios/`. It returns 0 only when every step passes.
 
 ## Two ways to use WorkcellFit
 
@@ -227,18 +245,22 @@ the note that a pass is evidence at one spacing, not a proof.
 
 ## Screenshots
 
-All screenshots are from the v1 page in Edge headless at 1440 px wide, except
-the narrow-screen view at 420 px. See "Validation results" for what was
+Screenshots 01 to 06 were captured from the real v1 page on 18 December 2026
+through the Edge browser at 1440 px wide, except the narrow-screen view at
+420 px. Values shown are the real scenario results, including the 20-trial
+robustness run. Screenshot 07 is an evidence figure drawn from
+`results/kinematics_validation.json`. See "Validation results" for what was
 checked.
 
 | State | Screenshot |
 | --- | --- |
-| Grid search with welding orientation limits | `docs/screenshots/v1/01-welding-grid.png` |
+| Main application and grid search with welding orientation limits | `docs/screenshots/v1/01-welding-grid.png` |
 | Orientation failure and detailed explanation | `docs/screenshots/v1/02-orientation-failure.png` |
 | Collision screening passed, sample count and clearance | `docs/screenshots/v1/03-collision-seam.png` |
 | Robustness results with categories and interval | `docs/screenshots/v1/04-robustness.png` |
 | Dense continuity check | `docs/screenshots/v1/05-dense-validation.png` |
 | Narrow viewport (420 px) | `docs/screenshots/v1/06-narrow-viewport.png` |
+| FK, Jacobian and IK validation evidence (figure from the report JSON) | `docs/screenshots/v1/07-fk-ik-validation.png` |
 
 ## Example scenarios
 
@@ -406,7 +428,7 @@ output is in `STATUS.md`.
 
 | Check | Result |
 | --- | --- |
-| Local check (`python scripts/check.py`) | Compile, ruff, tests and all eight scenarios parse; 245 tests passed, 1 optional Python-FCL test skipped (225 existing tests plus 20 new web API tests) |
+| Local check (`python scripts/check.py`) | Compile, ruff, tests and all eight scenarios parse; 250 tests passed, 2 optional tests skipped (Python-FCL and Robotics Toolbox are not in the project environment) |
 | Web API tests (`tests/test_web.py`) | 20 tests: approved scenarios only, honest check statuses, grid vs CLI export parity, individual vs grid parity, robustness limits (no silent trial reduction), dense check, health/static/error codes, body-size limit, concurrency limit |
 | Clean-clone install (December 2026) | Cloned `feature/v1-product` to a new folder, made a new virtual environment, ran `pip install -e ".[dev]"`, the CLI on `welding_orientation_failure.yaml`, and the web server: `/api/health` returned `status: ok` with 8 scenarios and the page and `/api/scenarios` returned HTTP 200 |
 | Convex distance against analytic formulas | 37 deterministic cases match the closed form within numerical round-off |
@@ -471,7 +493,9 @@ python -m pip install roboticstoolbox-python
 python scripts/kinematics_validation.py --json results/kinematics_validation.json
 ```
 
-The FK/Jacobian/IK method, results and limits are in `docs/FK_IK_VALIDATION.md`.
+The collision arithmetic method, results and limits are in
+`docs/COLLISION_VALIDATION.md`. The FK/Jacobian/IK method, results and limits
+are in `docs/FK_IK_VALIDATION.md`.
 
 Compare kinematic-only and collision-enabled robustness on the same samples:
 
@@ -544,7 +568,8 @@ scenarios/      reproducible example scenarios
 data/robots/    UR10e description and provenance
 scripts/        check and measurement scripts
 tests/          unit and end-to-end tests, including web API tests
-docs/screenshots/v1/  screenshots of the v1 browser application
+docs/            FK/IK and collision validation reports
+docs/screenshots/v1/  screenshots of the v1 browser application and validation figure
 requirements.txt, render.yaml, Dockerfile, DEPLOYMENT.md  deployment support
 ```
 

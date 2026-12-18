@@ -2,6 +2,15 @@
 
 *Project plan and technical design. Prepared December 2026.*
 
+> **Status note (December 2026).** Sections 1–15 are the original plan and
+design record; they are kept for context. Implemented features, current limits
+and verification evidence are in `STATUS.md`, `BENCHMARKS.md`,
+`docs/FK_IK_VALIDATION.md` and `docs/COLLISION_VALIDATION.md`. Section 16 holds
+the locked decisions and is authoritative where it differs from an earlier
+section: the shipped interface is the v1 browser application (section 16.16),
+not the original 3D viewer; the runtime supports the UR10e only; reachability
+maps and the placement optimizer are not implemented.
+
 ## 1. Summary
 
 WorkcellFit is a Python engine, with a thin interactive 3D viewer, that answers one engineering question:
@@ -299,6 +308,11 @@ Suggested resources: Peter Corke's *Robotics, Vision and Control* and the Roboti
 
 Validation is what separates this from a toy. Plan it as a first-class deliverable.
 
+Status (December 2026): item 1 is implemented for the UR10e, with independent
+FK/Jacobian/IK validation in `docs/FK_IK_VALIDATION.md` and collision
+arithmetic validation in `docs/COLLISION_VALIDATION.md`. Item 2 has a UR10e
+datasheet check. Items 3 to 7 remain future work; `STATUS.md` is authoritative.
+
 1. **Kinematic correctness:** IK round-trip tests; FK against a reference library; unit tests for transforms.
 2. **Datasheet check:** computed envelope against the manufacturer reach diagram; target agreement within a few percent of stated reach.
 3. **Cross-tool agreement:** run identical scenes in RoboDK (via its API) or MoveIt and compare per-pose reachability and per-seam feasibility. Check licensing and trial terms before relying on RoboDK or any commercial tool.
@@ -310,6 +324,10 @@ Validation is what separates this from a toy. Plan it as a first-class deliverab
 Report agreement as numbers (for example percent of candidate poses where the tools agree) and discuss every disagreement honestly.
 
 ## 10. The Viewer (the 20%)
+
+Superseded by section 16.16: the shipped interface is the v1 scenario-driven
+browser application (plan view, result cards, robustness and dense checks),
+not a 3D viewer. The original viewer design is kept below for context.
 
 Keep it small and useful for demos and debugging:
 

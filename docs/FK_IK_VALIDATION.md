@@ -16,6 +16,12 @@ wrong poses.
 FK, Jacobian and IK are reported separately below. A pass in one part is not a
 statement about another part.
 
+![FK, Jacobian and IK validation evidence](screenshots/v1/07-fk-ik-validation.png)
+
+*Figure 1. Validation evidence drawn from `results/kinematics_validation.json`
+(seed 20261218): worst observed error against the acceptance limit, and IK
+outcomes for the 89 generated targets.*
+
 ## 1. Reference library and environment
 
 | Item | Value |

@@ -71,6 +71,7 @@ scenarios/            reproducible example scenarios
 scripts/              measurement and check scripts
 tests/                pytest suite, synthetic arms plus the UR10e
 BENCHMARKS.md         measured runs, settings, runtimes and manual browser rows
+docs/                 validation reports (FK_IK_VALIDATION.md, COLLISION_VALIDATION.md) and screenshots
 ```
 
 ## Data flow
@@ -205,8 +206,9 @@ feature.
   of that comparison. See `docs/FK_IK_VALIDATION.md`.
 - Only the UR10e is supported. The URDF is community data, cross-checked
   against the datasheet.
-- The web page has two unverified states: reset after a failed run, and the
-  extended grid (outcome colours, cell selection, metric overlay) in a browser.
+- The web page state after a failed request is not covered by an automated
+  browser test. Grid colours, cell selection, metric overlay and the scenario
+  checks were verified manually in the v1 browser run; see `STATUS.md`.
 
 ## Dependencies
 
