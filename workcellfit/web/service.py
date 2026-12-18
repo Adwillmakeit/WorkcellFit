@@ -346,7 +346,7 @@ def placement_record(result, scenario: Scenario) -> dict:
         "max_joint_step_deg": (
             None
             if getattr(result, "max_joint_step", None) is None
-            else round(math.degrees(float(result.max_joint_step)), 3)
+            else round(math.degrees(float(result.max_joint_step)), 4)
         ),
         "failures": [
             {
