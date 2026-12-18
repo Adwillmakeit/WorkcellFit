@@ -18,7 +18,10 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 | Yoshikawa manipulability | `kinematics/manipulability.py` | `test_fk_jacobian.py` | `--out` JSON | reported, never a gate |
 | Numerical inverse kinematics | `kinematics/ik.py` | `test_ik.py` | engine use | damped least squares, not analytic |
 | URDF and XACRO loading | `robots/` | `test_urdf.py`, `test_xacro.py` | every run | one robot only |
-| UR10e model and datasheet check | `robots/catalog.py` | `test_ur10e.py` | every run | DH check uses the same URDF data |
+| UR10e model and datasheet check | `robots/catalog.py` | `test_ur10e.py` | every run | DH check uses the same URDF data; independent Robotics Toolbox cross-check in `docs/FK_IK_VALIDATION.md` |
+| Forward kinematics against independent oracle | `kinematics/crosscheck.py` | `test_kinematics_oracle.py` (skips without Robotic Toolbox) | `scripts/kinematics_validation.py` | validation-only extra; 746 UR10e configurations, finite sample |
+| Geometric Jacobian against independent finite differences | `kinematics/crosscheck.py` | `test_kinematics_oracle.py` (skips without Robotic Toolbox) | `scripts/kinematics_validation.py` | 58 UR10e configurations; finite-difference reference, not analytic proof |
+| Inverse kinematics against independently generated targets | `kinematics/crosscheck.py` | `test_kinematics_oracle.py` (skips without Robotic Toolbox) | `scripts/kinematics_validation.py` | numeric solver; 83/86 reachable targets at defaults; 3 near-singular failed searches; unreachability only proven outside the reach bound |
 | Collision screening (convex hulls, boxes) | `collision/` | `test_collision.py` | `collision_seam.yaml` | conservative hulls; simplified boxes; not industrially validated |
 | Convex distance against analytic formulas | `collision/gjk.py` | `test_collision_ground_truth.py` | 37 deterministic cases | only boxes, tetrahedron and octahedron cases with a closed form; not the mesh hulls |
 | GJK cross-check against Python-FCL | `collision/crosscheck.py` | `test_collision_fcl.py` (skips without FCL) | `scripts/collision_validation.py` | validation-only extra; same hulls in both engines, so it checks arithmetic, not geometry |
@@ -178,11 +181,29 @@ poses. 82 pairs, 3 fixed seeds:
 - What happens between two sampled joint states on a path.
 - Contact with real CAD meshes, friction, deformation or safety margins.
 
+## FK/IK validation evidence
+
+Reference: `roboticstoolbox-python` 1.5.0 (spatialmath 1.1.19, xacrodoc
+2.0.2) in a separate environment (Python 3.13.5). The reference expands the
+pinned UR10e xacro independently and loads it with its own URDF parser and FK.
+The project environment does not need the oracle. The full method, commands
+and limitations are in `docs/FK_IK_VALIDATION.md`; measurements are in
+`BENCHMARKS.md` section 12.
+
+| Part | Result |
+| --- | --- |
+| FK, 746 configurations, seed 20261218 | Max position error 5.579e-16 m; max orientation error 3.721e-16 rad; mean 9.483e-17 m / 1.042e-16 rad; no increase near joint limits or with TCP/base frames |
+| Jacobian, 58 configurations | Max linear error 3.281e-10; max angular error 2.039e-10; step study shows expected truncation/round-off trade-off; TCP and base-frame conventions agree |
+| IK, 86 reachable reference targets | 83 success (96.5%); all 83 inside limits and confirmed by reference FK; max residual 9.954e-7 m / 9.934e-7 rad |
+| IK, 3 unreachable targets | All failed; all proven unreachable by the triangle-inequality bound 1.6272927823831849 m |
+| IK failures | 3 near-singular targets failed at default 10 restarts; 2 solved with 20 restarts; all 3 solved from the generating configuration |
+| Seed study, one restart, 20 targets | centre 19/20; generating q 20/20; two random starts 12/20 each |
+| Report checks | All 8 checks passed; script exit code 0; no engine code changed; no tolerance loosened |
+
 ## Unverified
 
 | Feature | Module | Why unverified | What would verify it |
 | --- | --- | --- | --- |
-| FK/IK against an independent implementation | `kinematics/` | `roboticstoolbox-python` is not installed | run the `oracle` extra and compare poses |
 | Industrial welding validation | `processes/welding.py` | no welding procedure, real cell data or third-party weld planner was used | compare orientation results with a validated offline programming tool and a qualified welding procedure |
 | Docker image build and run | `Dockerfile` | Docker is not installed on the development machine | `docker build` and `docker run` on a host with Docker |
 | Public deployment | `render.yaml`, `DEPLOYMENT.md` | no hosting account was connected | apply the Render Blueprint, open `/api/health` and the page on the public URL |
@@ -222,6 +243,7 @@ Measured on the development machine, December 2026:
 | PyYAML | 6.0.4 |
 | pytest | 9.2.0 |
 | matplotlib | 3.11.2 (not imported by the engine) |
+| Validation oracle (separate environment, not runtime) | roboticstoolbox-python 1.5.0, spatialmath 1.1.19, xacrodoc 2.0.2, Python 3.13.5, numpy 2.5.5, scipy 1.18.1, PyYAML 6.0.5 |
 
 The test count and the example output in `README.md` belong to this
 environment. A different machine can give different runtimes, and the number

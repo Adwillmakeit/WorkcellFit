@@ -44,7 +44,7 @@ industrial welding validation.
 | YAML scenarios, CLI, JSON and CSV export | Implemented |
 | Browser application: scenarios, full checks, robustness, dense check, plan view | Implemented for the bundled scenarios; see limits below |
 | Reachability map, optimizer, second robot | Unimplemented |
-| FK/IK against an independent oracle | Unverified |
+| FK, Jacobian and IK against Robotics Toolbox | Implemented validation; UR10e only; IK is numeric and sampled (see `docs/FK_IK_VALIDATION.md`) |
 | Public live demo | Prepared, not deployed (`DEPLOYMENT.md`) |
 
 `STATUS.md` gives the state of every feature, with its test and example.
@@ -390,8 +390,11 @@ Limits that matter:
   solution was found, not that none exists.
 - The dense check is sampled too. It reduces the chance of a missed
   discontinuity; it does not prove that none exists.
-- The DH cross-check in the tests uses numbers from the same URDF data. There
-  is no third-party oracle yet (`roboticstoolbox-python` is an optional extra).
+- The DH cross-check in the tests uses numbers from the same URDF data. A
+  separate validation compares FK, the geometric Jacobian and IK against
+  Robotics Toolbox for Python 1.5.0 on the UR10e only; see
+  `docs/FK_IK_VALIDATION.md`. It does not validate other robots, analytic IK
+  branches, path-continuous IK or the whole workspace.
 - The browser interface covers the bundled scenarios and their engine checks.
   It cannot load custom YAML or compute a new seam in the page.
 
@@ -411,6 +414,9 @@ output is in `STATUS.md`.
 | Collision-enabled robustness (`robust_collision_demo.yaml`, 100 trials, seed 20261216) | Kinematic only: 100/100; with collision: 61/100, with 39 `collision_failure` trials |
 | Welding constraints (`welding_seam.yaml`, `welding_orientation_failure.yaml`) | 2 of 3 and 1 of 2 base candidates feasible; the others fail with reason `orientation` |
 | Adaptive sampling demo (`scripts/path_collision_demo.py`) | Uniform 0.100 rad misses the collision; adaptive 0.100 rad and uniform 0.050 rad find it |
+| Independent FK validation (Robotics Toolbox 1.5.0, 746 configs, seed 20261218) | Max position error 5.579e-16 m; max orientation error 3.721e-16 rad; no increase near joint limits or with TCP/base frames |
+| Independent Jacobian validation (58 configs) | Max linear error 3.281e-10; max angular error 2.039e-10 against central finite differences |
+| Independent IK validation (86 reachable, 3 unreachable targets) | 83/86 reachable success (96.5%); 3 near-singular failed searches; all successful solutions inside limits and confirmed by reference FK; all 3 unreachable targets proven outside the 1.627 m reach bound |
 
 Browser and CLI verification of the v1 application, using the real example
 scenarios:
@@ -459,7 +465,13 @@ python scripts/check.py
 # optional independent collision check, in a separate environment
 python -m pip install ".[validation]"
 python scripts/collision_validation.py
+
+# optional FK/Jacobian/IK validation, in a separate environment
+python -m pip install roboticstoolbox-python
+python scripts/kinematics_validation.py --json results/kinematics_validation.json
 ```
+
+The FK/Jacobian/IK method, results and limits are in `docs/FK_IK_VALIDATION.md`.
 
 Compare kinematic-only and collision-enabled robustness on the same samples:
 
@@ -482,8 +494,9 @@ The result is in `BENCHMARKS.md` section 6.
 - pytest and ruff for development; GitHub Actions CI on Ubuntu and Windows
   (`.github/workflows/ci.yml`).
 - Optional extras: `python-fcl` for independent collision cross-checks,
-  `roboticstoolbox-python` as a test oracle (not installed), `matplotlib`
-  (no module imports it yet), `pybullet` (not used).
+  `roboticstoolbox-python` as the independent FK/Jacobian/IK validation
+  oracle (validation only, tested with 1.5.0 in a separate environment),
+  `matplotlib` (no module imports it yet), `pybullet` (not used).
 - Deployment: `requirements.txt` pins the tested runtime versions;
   `render.yaml`, `Dockerfile` and `DEPLOYMENT.md` cover hosting.
 

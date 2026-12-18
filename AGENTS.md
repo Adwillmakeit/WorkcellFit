@@ -53,7 +53,8 @@ workcellfit/
   transform.py        SE(3) helpers: rotations, transforms, inverse, rotation vector
   robots/             joint model, URDF parser, XACRO expander, robot catalog
   kinematics/         forward kinematics, geometric Jacobian, DLS inverse
-                      kinematics, manipulability
+                      kinematics, manipulability; crosscheck.py is validation-only
+                      and is never imported by engine modules
   tasks/              seam representation, candidate frames and free-spin sampling
   processes/          small process interface and welding work/travel-angle constraints
   placement/          per-waypoint feasibility, joint margin, base grid search
@@ -124,8 +125,6 @@ Not present:
   `processes/base.py` interface is ready for them.
 - Reachability map, optimizer, second robot, failure explanations,
   benchmark suite, cycle time.
-- An independent FK/IK oracle. `roboticstoolbox-python` is an optional
-  test extra and is not installed.
 
 Do not describe a sampled result as a proof. Do not describe a placement as
 collision-free.
@@ -198,7 +197,12 @@ feature.
   against Python-FCL. That validates the arithmetic, not the convex hull, the
   URDF or the kinematics. Python-FCL is a validation-only extra; engine modules
   must not import it.
-- FK/IK are not yet cross-checked against a third-party implementation.
+- FK, the geometric Jacobian and IK are cross-checked against
+  Robotics Toolbox for Python 1.5.0 on the UR10e only. The comparison is a
+  finite sample, the IK solver is numerical (3 of 86 reachable targets failed
+  near singularities at default restarts), and unreachability is proven only
+  outside the triangle-inequality reach bound. Path-continuous IK is not part
+  of that comparison. See `docs/FK_IK_VALIDATION.md`.
 - Only the UR10e is supported. The URDF is community data, cross-checked
   against the datasheet.
 - The web page has two unverified states: reset after a failed run, and the
@@ -209,9 +213,11 @@ feature.
 - Runtime: `numpy`, `scipy`, `pyyaml`.
 - Dev extra: `pytest`, `ruff`.
 - Optional extras: `figures` (`matplotlib`, not imported yet), `collision`
-  (`pybullet`), `oracle` (`roboticstoolbox-python`), `validation`
-  (`python-fcl`, used only by `scripts/collision_validation.py` and the
-  skipped-by-default cross-check test).
+  (`pybullet`), `oracle` (`roboticstoolbox-python`, used only by
+  `scripts/kinematics_validation.py`, `kinematics/crosscheck.py` and the
+  skipped-by-default oracle tests), `validation` (`python-fcl`, used only by
+  `scripts/collision_validation.py` and the skipped-by-default cross-check
+  test).
 - Nothing else is added without asking first. A test-only oracle is allowed
   only as an extra and must never be imported by engine modules.
 

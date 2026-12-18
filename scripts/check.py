@@ -60,6 +60,17 @@ def _collision_validation() -> int:
     )
 
 
+def _kinematics_validation() -> int:
+    from workcellfit.kinematics.crosscheck import have_oracle
+
+    if not have_oracle():
+        print("   roboticstoolbox-python is not installed; skipped (optional oracle extra)")
+        return 0
+    return subprocess.call(
+        [sys.executable, str(ROOT / "scripts" / "kinematics_validation.py")]
+    )
+
+
 def _scenarios() -> int:
     from workcellfit.scenario import load_scenario
 
@@ -78,6 +89,7 @@ def main() -> int:
         _step("compile", _compile),
         _step("lint", _lint),
         _step("tests", _tests),
+        _step("kinematics validation", _kinematics_validation),
         _step("collision validation", _collision_validation),
         _step("scenarios", _scenarios),
     ]

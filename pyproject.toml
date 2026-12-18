@@ -32,6 +32,8 @@ dependencies = [
 dev = ["pytest", "ruff"]
 figures = ["matplotlib"]
 collision = ["pybullet"]
+# Independent FK/Jacobian/IK reference used only by validation code and tests.
+# Tested with roboticstoolbox-python 1.5.0 in a separate environment.
 oracle = ["roboticstoolbox-python"]
 # Independent check of the convex distance. Validation only: install it in a
 # separate environment so the engine keeps its three runtime dependencies.
