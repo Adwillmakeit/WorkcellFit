@@ -14,7 +14,7 @@ from workcellfit.placement.feasibility import (
 )
 from workcellfit.tasks.seam import Seam
 
-__version__ = "0.1.0"
+__version__ = "1.0.0"
 
 __all__ = [
     "BaseGrid",

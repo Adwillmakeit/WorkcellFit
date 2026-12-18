@@ -1,30 +1,52 @@
-"""Local web UI for the placement check.
+"""Web UI and JSON API for WorkcellFit.
 
-One page and two endpoints, standard library only: no new dependencies, and
-the numerics are the same calls the tests exercise.
+The server is a thin standard-library layer in front of the existing Python
+engine. The scenario-driven endpoints use the same YAML parser, path solver,
+welding constraints, collision checker, robustness and dense validation as the
+command line. The original typed-form endpoints are kept for compatibility.
 
-``POST /api/evaluate`` checks one base pose and answers with one JSON object.
+Routes
+------
 
-``POST /api/search`` streams newline-delimited JSON, one event per candidate,
-so the page can paint the grid while the search runs::
+``GET /api/health``
+    Liveness check with the robot name and the number of bundled scenarios.
 
-    {"type": "start", "count": 27}
-    {"type": "candidate", "done": 1, "candidate": {...}}
-    {"type": "done", "feasible": 18}
+``GET /api/scenarios``
+    Metadata for the approved scenarios in the repository ``scenarios/`` folder.
 
-Limits are the plan's, not the browser's: a placement passes only when every
-waypoint passes (plan 16.3), with the joint-limit margin as the one tuning
-knob exposed. The page may switch collision checking on and describe box
-fixtures; when it does, each candidate carries its colliding pairs and an
-outcome label from :mod:`workcellfit.placement.outcome`, which is the same
-label the JSON and CSV export writes. Path continuity and the work-angle
-cone are still not checked in this layer.
+``GET /api/scenarios/<id>``
+    Parsed configuration and plan-view geometry for one approved scenario.
+
+``POST /api/evaluate``
+    One base pose with every check enabled in the scenario. A payload with a
+    ``scenario`` key uses the scenario; a payload without it uses the legacy
+    typed seam form.
+
+``POST /api/grid``
+    Newline-delimited JSON stream: one ``start`` event, one ``candidate`` event
+    per grid base pose, then ``done``. Uses the scenario's full engine path.
+
+``POST /api/robustness``
+    Run the scenario's robustness experiment. ``trials``, ``seed``,
+    ``max_placements`` and ``collision`` may be overridden within server limits.
+
+``POST /api/validation``
+    Run the scenario's dense continuity check.
+
+``POST /api/search``
+    Legacy streamed grid for the typed form.
+
+Limits are enforced on the server: approved scenarios only (no server paths),
+a body-size cap, a grid candidate cap, trial and placement caps, and a small
+number of concurrent heavy jobs. A request above a limit receives a clear
+error; requested trial counts are never reduced silently.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import threading
 import webbrowser
 from dataclasses import dataclass
@@ -48,16 +70,22 @@ from workcellfit.placement import (
     PlacementCriteria,
     evaluate_placement,
     iter_placements,
-    max_reach,
 )
 from workcellfit.placement.outcome import placement_status
 from workcellfit.robots.urdf import parse_urdf
 from workcellfit.robots.xacro import expand
 from workcellfit.tasks import Seam
 from workcellfit.transform import transform
+from workcellfit.web import service
+from workcellfit.web.scenarios import (
+    ScenarioNotFound,
+    approved_ids,
+    project_root,
+    scenario_detail,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-ROBOT_DIR = Path(__file__).resolve().parents[2] / "data" / "robots" / "ur10e"
+ROBOT_DIR = project_root() / "data" / "robots" / "ur10e"
 MAX_CANDIDATES = 400
 MAX_WAYPOINTS = 200
 MAX_FIXTURES = 8
@@ -269,7 +297,7 @@ def _candidate_json(result) -> dict:
 
 
 def evaluate(payload: dict) -> dict:
-    """Check the page's seam from the page's base pose."""
+    """Legacy typed-form check: one seam from one base pose."""
     criteria, restarts = _settings(payload)
     result = evaluate_placement(
         ur10e(),
@@ -285,7 +313,7 @@ def evaluate(payload: dict) -> dict:
 
 @dataclass(frozen=True)
 class SearchPlan:
-    """A validated search request: everything the stream needs."""
+    """A validated legacy typed-form search request."""
 
     seam: Seam
     grid: BaseGrid
@@ -296,7 +324,7 @@ class SearchPlan:
 
 
 def search_plan(payload: dict) -> SearchPlan:
-    """Validate a search request fully, before any bytes are streamed."""
+    """Validate a legacy search request fully, before any bytes are streamed."""
     seam = _seam(payload)
     criteria, restarts = _settings(payload)
     base = payload.get("base") or {}
@@ -369,10 +397,43 @@ API = {"/api/evaluate": evaluate}
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "WorkcellFit/0.1"
+    server_version = "WorkcellFit/1.0"
 
     def do_GET(self) -> None:  # noqa: N802 (stdlib naming)
-        entry = FILE_MAP.get(self.path.split("?", 1)[0])
+        path = self.path.split("?", 1)[0]
+        if path == "/api/health":
+            try:
+                payload = {
+                    "status": "ok",
+                    "service": "workcellfit",
+                    "robot": "ur10e",
+                    "scenarios": len(approved_ids()),
+                    "demo_mode": service.limits()["demo_mode"],
+                }
+                self._send_json(200, payload)
+            except Exception as exc:  # pragma: no cover - defensive
+                self._send_json(500, {"status": "error", "error": str(exc)})
+            return
+        if path == "/api/scenarios":
+            try:
+                self._send_json(200, service.list_scenarios_payload())
+            except Exception as exc:
+                self._send_json(500, {"error": f"internal error: {exc}"})
+            return
+        if path.startswith("/api/scenarios/"):
+            scenario_id = path[len("/api/scenarios/") :]
+            try:
+                if "/" in scenario_id or not scenario_id:
+                    raise ScenarioNotFound("unknown scenario")
+                payload = scenario_detail(scenario_id, service.limits())
+            except (ScenarioNotFound, ValueError):
+                self._send_json(404, {"error": "unknown scenario"})
+            except Exception as exc:
+                self._send_json(500, {"error": f"internal error: {exc}"})
+            else:
+                self._send_json(200, payload)
+            return
+        entry = FILE_MAP.get(path)
         if entry is None:
             self._send(404, "text/plain; charset=utf-8", b"not found")
             return
@@ -386,43 +447,102 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 (stdlib naming)
         path = self.path.split("?", 1)[0]
+        stream = None
         try:
-            length = int(self.headers.get("Content-Length") or 0)
+            length_header = self.headers.get("Content-Length")
+            try:
+                length = int(length_header or 0)
+            except ValueError:
+                raise ValueError("invalid Content-Length") from None
+            if length < 0:
+                raise ValueError("invalid Content-Length")
+            if length > service.MAX_BODY_BYTES:
+                self._send_json(
+                    413,
+                    {
+                        "error": (
+                            f"request body is too large; the limit is "
+                            f"{service.MAX_BODY_BYTES} bytes"
+                        )
+                    },
+                )
+                return
             payload = json.loads(self.rfile.read(length) or b"{}") if length else {}
             if not isinstance(payload, dict):
                 raise ValueError("request body must be a JSON object")
+
+            if path == "/api/grid":
+                plan = service.grid_plan(payload)
+                stream = service.grid_events(plan)
+                self._stream_events(stream)
+                stream = None
+                return
+            if path == "/api/robustness":
+                with service.job_slot():
+                    data = service.robustness_payload(payload)
+                self._send_json(200, data)
+                return
+            if path == "/api/validation":
+                with service.job_slot():
+                    data = service.validation_payload(payload)
+                self._send_json(200, data)
+                return
+            if path == "/api/evaluate":
+                data = (
+                    service.evaluate_scenario(payload)
+                    if "scenario" in payload
+                    else evaluate(payload)
+                )
+                self._send_json(200, data)
+                return
             if path == "/api/search":
-                self._stream_search(payload)
+                if "scenario" in payload:
+                    raise ValueError("use /api/grid for scenario searches")
+                plan = search_plan(payload)
+                self._stream_events(search_events(plan))
                 return
-            handler = API.get(path)
-            if handler is None:
-                self._send_json(404, {"error": "unknown endpoint"})
-                return
-            data = handler(payload)
-        except (ValueError, TypeError, KeyError) as exc:
+            self._send_json(404, {"error": "unknown endpoint"})
+        except service.LimitError as exc:
+            self._send_json(400, {"error": str(exc)})
+        except service.BusyError as exc:
+            self._send_json(429, {"error": str(exc)})
+        except ScenarioNotFound as exc:
+            self._send_json(404, {"error": str(exc)})
+        except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
             self._send_json(400, {"error": str(exc) or exc.__class__.__name__})
         except Exception as exc:  # report rather than dropping the connection
             self._send_json(500, {"error": f"internal error: {exc}"})
-        else:
-            self._send_json(200, data)
+        finally:
+            if stream is not None:
+                close = getattr(stream, "close", None)
+                if close is not None:
+                    close()
 
-    def _stream_search(self, payload: dict) -> None:
-        plan = search_plan(payload)  # a bad request raises before any output
+    def _stream_events(self, events: Iterator[dict]) -> None:
+        """Send an NDJSON stream; heavy endpoints hold a job slot while streaming."""
         self.send_response(200)
         self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.close_connection = True
-        events = search_events(plan)
-        while True:
-            try:
-                event = next(events)
-            except StopIteration:
-                return
-            except Exception as exc:  # the page gets a reason, not a dead socket
-                self._line({"type": "error", "error": f"search failed: {exc}"})
-                return
-            self._line(event)
+        semaphore = service.job_semaphore()
+        if not semaphore.acquire(blocking=False):
+            self._line(
+                {"type": "error", "error": "the server is busy with other checks; try again shortly"}
+            )
+            return
+        try:
+            while True:
+                try:
+                    event = next(events)
+                except StopIteration:
+                    return
+                except Exception as exc:  # the page gets a reason, not a dead socket
+                    self._line({"type": "error", "error": f"check failed: {exc}"})
+                    return
+                self._line(event)
+        finally:
+            semaphore.release()
 
     def _line(self, payload: dict) -> None:
         self.wfile.write(json.dumps(payload, allow_nan=False).encode("utf-8") + b"\n")
@@ -432,19 +552,40 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; "
+            "script-src 'self'; connect-src 'self'; frame-ancestors 'none'",
+        )
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def _send_json(self, status: int, payload: dict) -> None:
         body = json.dumps(payload, allow_nan=False).encode("utf-8")
         self._send(status, "application/json; charset=utf-8", body)
 
 
-def serve(host: str = "127.0.0.1", port: int = 8000, open_browser: bool = False) -> None:
+def serve(host: str | None = None, port: int | None = None, open_browser: bool = False) -> None:
+    """Start the HTTP server. Host and port default to env or localhost."""
+    if host is None:
+        host = os.environ.get("WORKCELLFIT_HOST") or os.environ.get("HOST") or "127.0.0.1"
+    if port is None:
+        raw_port = os.environ.get("PORT")
+        try:
+            port = int(raw_port) if raw_port else 8000
+        except ValueError:
+            port = 8000
     print("Loading UR10e ...", flush=True)
-    max_reach(ur10e())  # cached; paid here so the first streamed result is quick
+    service.preload()
     print("Robot ready.", flush=True)
     httpd = ThreadingHTTPServer((host, port), Handler)
+    httpd.daemon_threads = True
     url = f"http://{host}:{port}/"
     print(f"WorkcellFit web UI on {url} (Ctrl+C to stop)", flush=True)
     if open_browser:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "workcellfit"
-version = "0.1.0"
+version = "1.0.0"
 description = "Robot reachability and base-placement tool for welding cells"
 readme = "README.md"
 license = {file = "LICENSE"}
@@ -12,7 +12,7 @@ requires-python = ">=3.11"
 authors = [{name = "WorkcellFit contributors"}]
 keywords = ["robotics", "inverse kinematics", "base placement", "welding"]
 classifiers = [
-    "Development Status :: 3 - Alpha",
+    "Development Status :: 4 - Beta",
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3 :: Only",

@@ -10,121 +10,113 @@
 <body>
   <header class="top">
     <div class="brand">
-      <h1>WorkcellFit</h1>
-      <p class="sub">Where should the robot stand? Checks a welding seam against the UR10e reach and joint limits, for one base pose or a grid of them.</p>
+      <div class="brandline">
+        <h1>WorkcellFit</h1>
+        <span class="chip">v1 · engineering check</span>
+      </div>
+      <p class="sub">Where should the welding robot stand? Checks a seam against the UR10e reach,
+        joint limits, path continuity, optional sampled collision and welding orientation limits
+        for one base pose or a base grid. The Python engine does every calculation.</p>
       <ul class="tags">
         <li>UR10e · tool0</li>
         <li>own FK / Jacobian / IK</li>
-        <li>runs locally, stdlib only</li>
+        <li>runs locally · Python + stdlib server</li>
       </ul>
     </div>
-    <span class="chip">research preview</span>
   </header>
 
+  <section class="scenariobar" aria-label="Scenario selection">
+    <div class="scenariofield">
+      <label for="scenario">Scenario</label>
+      <select id="scenario" aria-label="Bundled scenario"></select>
+    </div>
+    <p id="scenarioDesc" class="scenariodesc"></p>
+    <button id="reloadScenario" type="button" class="ghost" title="Reload this scenario from the server">Reload</button>
+  </section>
+
   <main class="layout">
-    <form id="form" class="panel" autocomplete="off" onsubmit="return false">
+    <aside class="panel" aria-label="Scenario configuration and actions">
       <fieldset>
-        <legend>Seam <span class="unit">part frame, mm</span></legend>
-        <div class="row3">
-          <label>Start x<input id="sx" type="number" value="550" step="10"></label>
-          <label>y<input id="sy" type="number" value="-150" step="10"></label>
-          <label>z<input id="sz" type="number" value="750" step="10"></label>
-        </div>
-        <div class="row3">
-          <label>End x<input id="ex" type="number" value="550" step="10"></label>
-          <label>y<input id="ey" type="number" value="150" step="10"></label>
-          <label>z<input id="ez" type="number" value="750" step="10"></label>
-        </div>
-        <div class="row3">
-          <label>Torch axis x<input id="ax" type="number" value="0" step="0.1"></label>
-          <label>y<input id="ay" type="number" value="0" step="0.1"></label>
-          <label>z<input id="az" type="number" value="-1" step="0.1"></label>
-        </div>
-        <div class="row2">
-          <label>Waypoints<input id="wp" type="number" value="5" min="2" max="200" step="1"></label>
-          <label>Spin samples<input id="spin" type="number" value="8" min="1" max="72" step="1"></label>
-        </div>
-        <p class="hint">The torch may spin freely about its axis, so each waypoint tries this many wrist angles.</p>
+        <legend>Scenario <span class="unit" id="scenarioName"></span></legend>
+        <div id="constraintList" class="constraints" aria-label="Enabled constraints"></div>
+        <dl id="scenarioFacts" class="facts"></dl>
       </fieldset>
 
       <fieldset>
         <legend>Base pose <span class="unit">mm, deg</span></legend>
         <div class="row3">
-          <label>x<input id="bx" type="number" value="800" step="10"></label>
+          <label>x<input id="bx" type="number" value="0" step="10"></label>
           <label>y<input id="by" type="number" value="0" step="10"></label>
           <label>z<input id="bz" type="number" value="0" step="10"></label>
         </div>
         <label class="wide">Yaw<input id="byaw" type="number" value="0" step="5"></label>
-      </fieldset>
-
-      <fieldset>
-        <legend>Criteria</legend>
-        <div class="row2">
-          <label>Joint-limit margin (%)<input id="margin" type="number" value="5" min="0" max="49" step="1"></label>
-          <label>IK restarts<input id="restarts" type="number" value="3" min="1" max="12" step="1"></label>
-        </div>
-        <p class="hint">Every waypoint must pass (100 % rule). The margin shrinks both joint limits by this fraction.</p>
-      </fieldset>
-
-      <fieldset>
-        <legend>Collision <span class="unit">box table, mm</span></legend>
-        <label class="check"><input id="colcheck" type="checkbox"> Check collisions</label>
-        <label class="check"><input id="colself" type="checkbox" checked> Include self-collision</label>
-        <div class="row2">
-          <label>Path step (rad)<input id="colres" type="number" value="0.1" min="0.01" max="3.14" step="0.01"></label>
-          <label class="check"><input id="coladaptive" type="checkbox" checked> Refine near obstacles</label>
-        </div>
-        <div class="row3">
-          <label>table x<input id="ftx" type="number" value="550" step="10"></label>
-          <label>y<input id="fty" type="number" value="0" step="10"></label>
-          <label>z<input id="ftz" type="number" value="350" step="10"></label>
-        </div>
-        <div class="row3">
-          <label>width<input id="ftw" type="number" value="300" step="10"></label>
-          <label>depth<input id="ftd" type="number" value="300" step="10"></label>
-          <label>height<input id="fth" type="number" value="100" step="10"></label>
-        </div>
-        <p class="hint">One simplified box fixture. The move between waypoints is also sampled. Robot links are convex hulls, so a clear result is screening, not proof.</p>
-      </fieldset>
-
-      <fieldset>
-        <legend>Grid search <span class="unit">base z above</span></legend>
-        <div class="row2">
-          <label>x from<input id="gx0" type="number" value="600" step="50"></label>
-          <label>to<input id="gx1" type="number" value="1000" step="50"></label>
-        </div>
-        <div class="row2">
-          <label>y from<input id="gy0" type="number" value="-200" step="50"></label>
-          <label>to<input id="gy1" type="number" value="200" step="50"></label>
-        </div>
-        <div class="row2">
-          <label>yaw from<input id="gyaw0" type="number" value="-30" step="5"></label>
-          <label>to<input id="gyaw1" type="number" value="30" step="5"></label>
-        </div>
-        <div class="row2">
-          <label>step (mm)<input id="gstep" type="number" value="200" min="10" step="10"></label>
-          <label>yaw step (°)<input id="gyawstep" type="number" value="30" min="5" step="5"></label>
-        </div>
-        <p class="hint">Up to 400 bases. Each one is a full seam check, so start coarse; the grid paints as results arrive.</p>
+        <p class="hint">A grid cell fills these values with its base x, y and yaw. Evaluate runs
+          every check this scenario enables.</p>
       </fieldset>
 
       <div class="actions">
-        <button id="check" type="button" class="primary">Check this base</button>
+        <button id="check" type="button" class="primary">Evaluate placement</button>
         <button id="search" type="button">Search grid</button>
       </div>
+
+      <fieldset id="robustnessBox" hidden>
+        <legend>Robustness <span class="unit">Monte Carlo</span></legend>
+        <div class="row3">
+          <label>Trials<input id="rtrials" type="number" min="1" step="1"></label>
+          <label>Seed<input id="rseed" type="number" min="0" step="1"></label>
+          <label>Placements<input id="rplace" type="number" min="1" step="1"></label>
+        </div>
+        <label class="check"><input id="rcollision" type="checkbox"> Include sampled collision in each trial</label>
+        <p id="robustNote" class="hint"></p>
+        <button id="robustness" type="button" class="widebtn">Run robustness</button>
+      </fieldset>
+
+      <fieldset id="validationBox" hidden>
+        <legend>Dense continuity <span class="unit">re-check on a finer seam</span></legend>
+        <div class="row2">
+          <label>Dense factor<input id="dfactor" type="number" min="2" max="20" step="1"></label>
+          <label>Max placements<input id="dplace" type="number" min="1" step="1"></label>
+        </div>
+        <p id="validationNote" class="hint"></p>
+        <button id="validation" type="button" class="widebtn">Run dense check</button>
+      </fieldset>
+
       <p id="status" class="status" role="status" aria-live="polite"></p>
-    </form>
+
+      <fieldset>
+        <legend>Configuration <span class="unit">from the scenario file</span></legend>
+        <div id="configDetails" class="configdetails"></div>
+      </fieldset>
+    </aside>
 
     <section id="output" class="output">
-      <div class="card placeholder">
+      <div class="card workcellcard">
+        <div class="runhead">
+          <h2>Workcell plan view</h2>
+          <label class="check inlinecheck"><input id="showReach" type="checkbox"> Show reach radius</label>
+        </div>
+        <div id="planWrap" class="planwrap">
+          <svg id="plan" role="img" aria-label="Plan view of the seam, fixtures and base grid"></svg>
+        </div>
+        <p id="planNote" class="hint"></p>
+        <div class="legend" id="planLegend"></div>
+      </div>
+
+      <div id="checkResult" class="resultSlot"></div>
+      <div id="gridResult" class="resultSlot"></div>
+      <div id="robustResult" class="resultSlot"></div>
+      <div id="validationResult" class="resultSlot"></div>
+
+      <div id="emptyState" class="card placeholder">
         <h2>No check yet</h2>
-        <p>Set the seam and a base, then run <strong>Check this base</strong>.</p>
+        <p>Pick a scenario, then use <strong>Evaluate placement</strong> for one base pose or
+          <strong>Search grid</strong> for all base poses.</p>
         <h3>How a base is judged</h3>
         <ul class="method">
-          <li><b>All or nothing.</b> A base passes only when every waypoint has an IK solution inside the shrunken joint limits.</li>
-          <li><b>Honest gaps.</b> Collision is checked only when you tick it; path continuity and the work-angle cone are not checked, and the page says so rather than guessing.</li>
-          <li><b>Reported, not gated.</b> Reach, joint margin and manipulability are shown; none of them can turn a fail into a pass.</li>
-          <li><b>Select a cell.</b> Click it to read why each yaw failed and which bodies collided.</li>
+          <li><b>All or nothing.</b> A base passes only when every check the scenario enables passes.</li>
+          <li><b>Honest gaps.</b> A check that is off shows “not checked” or “not applicable”, never green.</li>
+          <li><b>Reported, not gated.</b> Reach, joint margin, manipulability, clearance and sample counts are shown; they do not turn a failure into a pass.</li>
+          <li><b>Open a placement.</b> Select a grid cell and press Inspect to read its full result and failure reasons.</li>
         </ul>
       </div>
     </section>

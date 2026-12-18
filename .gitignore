@@ -13,3 +13,6 @@ results/
 .env.*
 .DS_Store
 Thumbs.db
+
+# Local agent/tool scratch files
+.freebuff/
