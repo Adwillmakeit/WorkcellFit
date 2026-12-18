@@ -1,0 +1,29 @@
+# Render blueprint for the WorkcellFit demo.
+# It runs the standard-library web server from the repository root, so the
+# bundled scenarios and the UR10e description are available.
+services:
+  - type: web
+    name: workcellfit
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python -m workcellfit.web --host 0.0.0.0 --port $PORT
+    healthCheckPath: /api/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.11.9"
+      - key: WORKCELLFIT_DEMO
+        value: "1"
+      # Curated public demo list: light scenarios first. The full
+      # collision-enabled robustness demo stays available in a local run.
+      - key: WORKCELLFIT_DEMO_SCENARIOS
+        value: "straight_seam,path_seam,welding_seam,welding_orientation_failure,collision_seam,robust_compare"
+      # Public demo limits: keep computational work bounded.
+      - key: WORKCELLFIT_MAX_TRIALS
+        value: "20"
+      - key: WORKCELLFIT_MAX_ROBUSTNESS_PLACEMENTS
+        value: "1"
+      - key: WORKCELLFIT_MAX_DENSE_PLACEMENTS
+        value: "2"
+      - key: WORKCELLFIT_MAX_CONCURRENT_JOBS
+        value: "1"

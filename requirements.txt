@@ -1,0 +1,5 @@
+# Runtime dependencies pinned to the versions used for the published
+# benchmarks (BENCHMARKS.md). Python 3.11 is required.
+numpy==2.4.6
+scipy==1.17.1
+PyYAML==6.0.4
