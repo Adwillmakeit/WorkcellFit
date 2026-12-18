@@ -31,6 +31,9 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 | Welding work-angle and travel-angle constraints | `processes/base.py`, `processes/welding.py`, `tasks/seam.py` | `test_process_welding.py` | `welding_seam.yaml`, `welding_orientation_failure.yaml` | sampled angular grid; fixed tool/TCP convention; no stand-off check; not industrial welding validation |
 | Scenario parsing | `scenario.py` | `test_scenario.py` | `scenarios/*.yaml` | unknown keys are rejected |
 | CLI, JSON and CSV export | `cli.py`, `export.py` | `test_cli.py`, `test_examples.py` | all scenarios | — |
+| Browser application: scenario selector, parsed configuration, single placement check, live grid, cell inspect, plan view | `web/scenarios.py`, `web/service.py`, `web/server.py`, `web/static/` | `test_web.py`, browser verification | `python -m workcellfit.web`, `docs/screenshots/v1/` | approved bundled scenarios only; no YAML upload or custom seam; legacy typed endpoints kept for compatibility |
+| Browser robustness, dense validation and over-limit handling | `web/service.py`, `web/server.py` | `test_web.py` | robustness and dense buttons on `robust_collision_demo.yaml`, `path_seam.yaml` | limits enforced; trial counts never silently reduced; no estimated completion percentage |
+| Deployment support: `PORT`/host env, `/api/health`, request limits, Render blueprint, Dockerfile | `web/server.py`, `web/scenarios.py`, `render.yaml`, `Dockerfile`, `DEPLOYMENT.md` | `test_web.py` HTTP tests | `DEPLOYMENT.md` | prepared and checked locally; not publicly deployed; Docker build not tested on this machine |
 | Free-spin sensitivity measurement | `scripts/spin_sensitivity.py` | not a test | script run | numbers are machine-specific |
 
 ## Partially implemented
@@ -39,7 +42,7 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 | --- | --- | --- | --- | --- |
 | Monte Carlo robustness, failure categories and Wilson interval | `robustness.py` | `test_robustness.py` | `robust_path_seam.yaml`, `robust_compare.yaml`, `robust_collision_demo.yaml`, `scripts/robustness_collision_compare.py` | sampled path check; optional sampled collision per trial; kinematic-only mode kept with `robustness.collision: false`; base and part pose move; process orientation failure is reported as `orientation_failure`; interval is approximate; pass rate is observed, not a reliability guarantee |
 | Dense continuity check and tool deviation | `validation.py` | `test_validation.py` | `path_seam.yaml` | a pass is evidence at one spacing, not a proof; capped placements |
-| Live base grid, cell details, sampling line | `web/` | none | `python -m workcellfit.web` | grid and collision detail observed in a browser (see `BENCHMARKS.md`); state reset after a failed run still untested; only manipulability is an overlay |
+| Legacy typed-form endpoints (`/api/evaluate`, `/api/search`) | `web/server.py` | `test_web.py` | compatibility only | the page now uses the scenario API; the legacy path does not include process, robustness or dense checks |
 
 ## Welding constraint evidence
 
@@ -93,6 +96,51 @@ give an approximate interval and no guarantee of real-world reliability; the
 runtime ratio is specific to this near-boundary fixture and adaptive settings.
 Details and the full method are in `BENCHMARKS.md` section 6.
 
+## v1 browser application evidence
+
+Measured on the development machine, December 2026, with Edge headless
+(1440 px and 420 px viewports) driving the real page through the browser
+debugging protocol. The helper scripts stayed outside Git. No JavaScript
+exception was reported by the page during the run.
+
+| Check | Result |
+| --- | --- |
+| `welding_seam.yaml` grid | 2 of 3 bases feasible; 1 orientation failure at x = 300 mm; path and welding orientation checked, collision not checked |
+| `welding_seam.yaml` feasible base x = 0, y = 0 | Feasible; kinematics, joint limits, path continuity and process orientation passed; collision not checked; robustness not evaluated |
+| `welding_seam.yaml` orientation failure, base x = 300, y = 0 | Kinematics and joint limits passed; process orientation failed at waypoint 1; path continuity not checked; collision not checked; robustness not evaluated |
+| `collision_seam.yaml` grid and inspect | 1 of 1 feasible; collision passed with 9 state samples and 20.7 mm closest clearance; process orientation not applicable; path continuity passed |
+| `welding_orientation_failure.yaml` grid and inspect | 1 of 2 feasible; x = 450 mm failed process orientation at waypoint 1 |
+| `robust_collision_demo.yaml` grid | 1 of 3 feasible; 2 collision failures; x = 0 feasible; collision checked, process orientation not applicable |
+| `robust_collision_demo.yaml` robustness from the page, 20 trials, seed 20261216, collision on | 1 placement tested; 13 of 20 successful (65.0 %); 95 % Wilson interval 43.3 % to 81.9 %; 7 `collision_failure` (35.0 %), other categories 0; 477 collision samples (360 refined); verdict fail against 95 %; collision enabled yes, process enabled no; ranges and seed shown; runtime 71.5 s under parallel load |
+| Cell detail after robustness | Base x = 0, y = 0 now shows robustness failed, while still feasible for the nominal path |
+| `path_seam.yaml` dense check from the page | 1 of 1 feasible placement tested, dense factor 4, 3 to 9 waypoints, verdict pass, max joint step 2.86°, tool deviation 0.209 mm / 0.000° |
+| Error handling | Empty base x shows `"x" needs a number`; 1000 trials shows a clear limit error; server rejects body over 32 KiB with HTTP 413 and bad JSON with HTTP 400 |
+| Narrow layout | 420 px viewport: `scrollWidth` 420, overflow 0; result card width 392 px |
+| Scenario switching | Selector reloads configuration, base defaults, robustness/dense controls and clears old results |
+| CLI parity | All four key scenario grids match the CLI export candidate by candidate (3 + 2 + 1 + 3 candidates); the full 100-trial robustness run is compared in `BENCHMARKS.md` section 11 |
+| Clean-clone install | A new local clone of `feature/v1-product`, a new virtual environment and `pip install -e ".[dev]"` installed cleanly; the CLI exited 0 on `welding_orientation_failure.yaml`; the web server returned health `status: ok` with 8 scenarios and HTTP 200 for the page and `/api/scenarios` |
+
+Screenshots are in `docs/screenshots/v1/`:
+
+- `01-welding-grid.png`: scenario setup, plan view, grid and feasible bases.
+- `02-orientation-failure.png`: grid cell inspection and orientation failure explanation.
+- `03-collision-seam.png`: collision passed with sample count and clearance.
+- `04-robustness.png`: robustness totals, interval, failure categories and ranges.
+- `05-dense-validation.png`: dense continuity result.
+- `06-narrow-viewport.png`: 420 px layout.
+
+CLI parity is checked by running the CLI with `--out` and comparing the
+JSON records with the API grid stream and robustness endpoint (same seed,
+same scenario). Results are recorded in `BENCHMARKS.md` section 11. Grid
+comparisons covered `welding_seam.yaml`, `welding_orientation_failure.yaml`,
+`collision_seam.yaml` and `robust_collision_demo.yaml`.
+
+## CI workflow evidence
+
+GitHub Actions run 50117044099 on `master` at commit `3841f66` completed with
+conclusion **success** (Ubuntu and Windows, Python 3.11). The repository now
+has a remote at `https://github.com/Adwillmakeit/WorkcellFit`.
+
 ## Collision validation evidence
 
 Three kinds of evidence exist. They are not interchangeable.
@@ -136,8 +184,8 @@ poses. 82 pairs, 3 fixed seeds:
 | --- | --- | --- | --- |
 | FK/IK against an independent implementation | `kinematics/` | `roboticstoolbox-python` is not installed | run the `oracle` extra and compare poses |
 | Industrial welding validation | `processes/welding.py` | no welding procedure, real cell data or third-party weld planner was used | compare orientation results with a validated offline programming tool and a qualified welding procedure |
-| Viewer state reset after a failed run | `web/static/app.js` | reviewed, not tested | a browser test of two runs in a row |
-| CI workflow | `.github/workflows/ci.yml` | the repository has no remote | first run on GitHub |
+| Docker image build and run | `Dockerfile` | Docker is not installed on the development machine | `docker build` and `docker run` on a host with Docker |
+| Public deployment | `render.yaml`, `DEPLOYMENT.md` | no hosting account was connected | apply the Render Blueprint, open `/api/health` and the page on the public URL |
 
 ## Unimplemented
 
@@ -151,7 +199,7 @@ poses. 82 pairs, 3 fixed seeds:
 | Placement optimizer (CMA-ES, PSO) | no optimizer package, none written |
 | Second robot | UR10e only |
 | Suggested fixes for a failure | reasons, pairs and sample locations exist; no advice |
-| Clearance and robustness overlays on the grid | the grid colours by outcome and manipulability; clearance is reported per candidate but not painted; robustness is not sent to the page |
+| Clearance and robustness overlays on the grid | the grid colours by outcome and manipulability; clearance is reported per candidate but not painted; robustness results are shown in the robustness card and attached to cell inspection, but are not a grid colour |
 | Larger benchmark suite (10 to 20 scenarios) | six example scenarios and the measured records in `BENCHMARKS.md` |
 | Tolerated-error radius | the interval is reported, not a radius |
 | Cycle time, dynamics, safety | out of scope |

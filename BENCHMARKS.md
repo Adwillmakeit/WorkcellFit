@@ -476,8 +476,9 @@ returned the same data, so the label is not a separate drawing.
 - Welding orientation limits are sampled and gate orientation only. Stand-off,
   torch geometry, heat input and weld quality are not checked; no industrial
   welding validation was done.
-- There is still no independent FK/IK oracle and no CI run, because no remote
-  exists.
+- There is still no independent FK/IK oracle. The repository CI workflow ran
+  on `master` at commit `3841f66` and passed; the v1 branch was checked locally
+  with `scripts/check.py` before the final report and was not pushed.
 - These numbers are for one robot, one machine and synthetic geometry. They
   are not an industrial validation and not a safety claim.
 
@@ -497,3 +498,66 @@ returned the same data, so the label is not a separate drawing.
   used.
 - A sensitivity sweep of angular `angle_step_deg` and `spin_samples` for the
   welding examples.
+
+## 11. v1 browser application and API parity (December 2026)
+
+Environment: Windows development machine, Python 3.11.9, numpy 2.4.6,
+scipy 1.17.1, PyYAML 6.0.4, Edge headless driven through the browser debugging
+protocol at 1440 px and 420 px. The helper scripts stayed outside Git and
+were not part of the product. No JavaScript exception was reported by the
+page during the run.
+
+Browser checks with the real example scenarios:
+
+| Check | Result |
+| --- | --- |
+| `welding_seam.yaml` grid | 2 of 3 bases feasible; x = 300 mm fails process orientation at waypoint 1; path and welding orientation checked; collision not checked |
+| `welding_seam.yaml` feasible placement x = 0, y = 0 | Feasible; kinematics, joint limits, path continuity and process orientation passed; collision not checked; robustness not evaluated |
+| `collision_seam.yaml` | 1 of 1 feasible; collision passed with 9 state samples and 20.7 mm closest clearance; process orientation not applicable |
+| `welding_orientation_failure.yaml` | 1 of 2 feasible; x = 450 mm fails process orientation at waypoint 1 |
+| `robust_collision_demo.yaml` grid | 1 of 3 feasible; 2 collision failures; x = 0 feasible |
+| Robustness from the page (20 trials, seed 20261216, collision on) | 13 of 20 successful (65.0 %); 95 % Wilson interval 43.3 %–81.9 %; 7 `collision_failure` (35.0 %), other categories 0; 477 samples (360 refined); verdict fail against 95 %; runtime 71.5 s under parallel load; ranges and seed shown |
+| `robust_collision_demo.yaml` cell x = 0 after robustness | Robustness shows failed while the nominal path stays feasible |
+| `path_seam.yaml` dense check | 1 of 1 feasible placement tested; 3 → 9 waypoints; max joint step 2.86°; tool deviation 0.209 mm / 0.000°; verdict pass |
+| Error handling | Empty base input shows `"x" needs a number`; 1000 trials shows the limit error and is not reduced; body over 32 KiB gives HTTP 413; bad JSON gives HTTP 400 |
+| Narrow viewport (420 px) | `scrollWidth` 420, overflow 0; result card 392 px |
+
+CLI and API parity. The CLI was run with `--out results/v1_cli`, and its JSON
+exports were compared candidate by candidate with the API grid stream (same
+scenario, same seed, same settings). Failure objects were compared by waypoint
+index and reason; the API adds an explanation string. `max_joint_step_deg` was
+compared to four decimals after matching the API rounding to the CLI export
+(a rounding difference found by this check: previously 3 decimals).
+
+| Scenario | Candidates CLI / API | Feasible CLI / API | Result |
+| --- | --- | --- | --- |
+| `welding_seam.yaml` | 3 / 3 | 2 / 2 | match |
+| `welding_orientation_failure.yaml` | 2 / 2 | 1 / 1 | match |
+| `collision_seam.yaml` | 1 / 1 | 1 / 1 | match |
+| `robust_collision_demo.yaml` grid | 3 / 3 | 1 / 1 | match |
+
+Full robustness parity for `robust_collision_demo.yaml`, 100 trials, seed
+20261216, collision enabled, one feasible placement:
+
+| Value | CLI | API |
+| --- | --- | --- |
+| Successes | 61 / 100 | 61 / 100 |
+| Success rate | 61.0 % | 61.0 % |
+| 95 % Wilson interval | 51.203 %–69.9831 % | 51.203 %–69.9831 % |
+| Failure categories | 39 `collision_failure` | 39 `collision_failure` |
+| Collision samples (refined) | 2079 (1530) | 2079 (1530) |
+| Verdict against 95 % | fail | fail |
+| Runtime | 365.7 s | 303.1 s |
+
+Clean-clone install on the same day: a local clone of `feature/v1-product` in
+a new folder, a new virtual environment and `pip install -e ".[dev]"`
+installed; the CLI exited 0 on `welding_orientation_failure.yaml`; the web
+server returned `/api/health` with `status: ok` and 8 scenarios, and HTTP 200
+for the page and `/api/scenarios`.
+
+Screenshots are stored in `docs/screenshots/v1/`: `01-welding-grid.png`,
+`02-orientation-failure.png`, `03-collision-seam.png`, `04-robustness.png`,
+`05-dense-validation.png`, `06-narrow-viewport.png`.
+
+These numbers are from one machine, one robot and synthetic scenarios. They
+are evidence for this implementation, not a guarantee for a real cell.

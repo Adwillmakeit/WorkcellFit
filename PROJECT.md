@@ -649,3 +649,42 @@ placement or robustness:
   unchanged. Do not add those processes until they can be tested and
 documented with the same honesty about sampling and validation.
 
+### 16.16 v1 browser application (product-completion phase)
+
+- **Decision.** The browser layer is no longer a frozen typed-form viewer.
+  The owner asked for WorkcellFit v1: scenario selection, full engine
+  integration, robustness, results presentation, deployment support and a
+  professional industrial interface, while preserving the existing colour
+  identity and plain HTML/CSS/JS stack. This section records that decision
+  and replaces the "web layer stays thin, do not redesign" rule in AGENTS.md
+  for the v1 application.
+- **Architecture.** The Python engine stays the single source of truth. The
+  browser only sends a scenario id and validated overrides (base pose, trial
+  count, seed, placements, dense factor). `web/scenarios.py` exposes an
+  allowlist of bundled YAML scenario ids and parsed configuration derived
+  through `scenario.py`; no server path, upload or custom YAML is accepted.
+  `web/service.py` calls the same functions as the CLI (`evaluate_path`,
+  `evaluate_placement`, `search_placements`/`iter_placements`,
+  `run_robustness_comparison`, `run_dense_validation`) with the same seeds
+  and settings, and reuses `export.py` documents for robustness, dense,
+  process and collision configuration. `web/server.py` serves the static
+  files, the JSON API, health check, request-size limit, security headers and
+  a concurrency cap. The frontend does no FK, IK, collision or welding maths;
+  it displays results and maps engine-provided geometry into the plan view.
+- **Endpoints.** `GET /api/health`, `GET /api/scenarios`,
+  `GET /api/scenarios/<id>`, `POST /api/evaluate`, `POST /api/grid`
+  (NDJSON stream), `POST /api/robustness`, `POST /api/validation`; the old
+  typed `/api/evaluate` and `/api/search` payloads remain for compatibility.
+- **Limits and honesty.** Approved bundled scenarios only. Candidate cap 400,
+  body cap 32 KiB, default trials cap 100, robustness placements cap 5, dense
+  placements cap 3, heavy jobs cap 2 (all overridable by environment
+  variables for hosting). A request over a limit is rejected; trial counts
+  are never silently reduced. Capability flags are reported as passed,
+  failed, not checked, not applicable or not evaluated; skipped checks are
+  never shown as passed. The page shows elapsed time and real finished/total
+  counts only, never estimated completion percentages for robustness.
+- **Deployment.** `render.yaml` (Render blueprint), `Dockerfile` and
+  `DEPLOYMENT.md` prepare hosting with `PORT` support, `/api/health`, curated
+  demo scenarios and lower limits. No public deployment was completed in
+  this phase; the README must not claim a live URL until one exists.
+

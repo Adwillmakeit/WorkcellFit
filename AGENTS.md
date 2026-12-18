@@ -16,7 +16,10 @@ screening exists, but it uses conservative convex hulls and simplified box
 fixtures. State this limit in code, output and documentation.
 
 **Effort split:** about 80% engine and validation, about 20% visualization.
-The web layer stays thin. Extend the existing grid; do not redesign the page.
+The v1 browser application (scenario selector, full checks, robustness, dense
+validation, plan view) is the supported interface after the decision in
+`PROJECT.md` section 16.16. The browser only sends settings and shows results;
+it must not contain robotics calculations.
 
 ## Commands
 
@@ -38,9 +41,10 @@ python scripts/check.py
 runs the tests and parses every scenario. Use it before a commit. Add
 `--robot-dir` to the CLI to point at a different robot description.
 
-The viewer is `python -m workcellfit.web`. It shows the grid and the outcome
-labels from `placement/outcome.py`. Do not redesign it without a decision in
-`PROJECT.md` section 16.
+The viewer is `python -m workcellfit.web`. The v1 page loads approved bundled
+scenarios through `web/scenarios.py`, calls the engine through `web/service.py`
+and shows the grid and the outcome labels from `placement/outcome.py`. Make
+further design changes through a new decision in `PROJECT.md` section 16.
 
 ## Repository map
 
