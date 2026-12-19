@@ -17,10 +17,21 @@ Routes
 ``GET /api/scenarios/<id>``
     Parsed configuration and plan-view geometry for one approved scenario.
 
+``GET /api/scenarios/<id>/workcell``
+    An editable custom-workcell definition copied from one approved scenario.
+
+``POST /api/workcells/compile``
+    Validate an engineering workcell mapping, compile it into scenario YAML and
+    return its preview geometry. The result also passes the normal parser.
+
+``POST /api/workcells/validate``
+    Safely reload a YAML export made by the custom-workcell editor.
+
 ``POST /api/evaluate``
     One base pose with every check enabled in the scenario. A payload with a
-    ``scenario`` key uses the scenario; a payload without it uses the legacy
-    typed seam form.
+    ``scenario`` key uses the approved scenario; a payload with a ``workcell``
+    key uses a custom workcell; a payload without either uses the legacy typed
+    seam form.
 
 ``POST /api/grid``
     Newline-delimited JSON stream: one ``start`` event, one ``candidate`` event
@@ -94,6 +105,7 @@ FILE_MAP = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/workcell.js": ("workcell.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
 }
 
@@ -421,7 +433,23 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(500, {"error": f"internal error: {exc}"})
             return
         if path.startswith("/api/scenarios/"):
-            scenario_id = path[len("/api/scenarios/") :]
+            rest = path[len("/api/scenarios/") :]
+            if rest.endswith("/workcell"):
+                scenario_id = rest[: -len("/workcell")]
+                try:
+                    if "/" in scenario_id or not scenario_id:
+                        raise ScenarioNotFound("unknown scenario")
+                    payload = service.duplicate_scenario_payload(scenario_id)
+                except ScenarioNotFound as exc:
+                    self._send_json(404, {"error": str(exc)})
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"error": f"internal error: {exc}"})
+                else:
+                    self._send_json(200, payload)
+                return
+            scenario_id = rest
             try:
                 if "/" in scenario_id or not scenario_id:
                     raise ScenarioNotFound("unknown scenario")
@@ -477,6 +505,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._stream_events(stream)
                 stream = None
                 return
+            if path == "/api/workcells/compile":
+                data = service.workcell_compile_payload(payload)
+                self._send_json(200, data)
+                return
+            if path == "/api/workcells/validate":
+                data = service.workcell_validate_payload(payload)
+                self._send_json(200, data)
+                return
             if path == "/api/robustness":
                 with service.job_slot():
                     data = service.robustness_payload(payload)
@@ -490,7 +526,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/evaluate":
                 data = (
                     service.evaluate_scenario(payload)
-                    if "scenario" in payload
+                    if "scenario" in payload or "workcell" in payload
                     else evaluate(payload)
                 )
                 self._send_json(200, data)

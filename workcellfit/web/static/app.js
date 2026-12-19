@@ -65,8 +65,12 @@ const CATEGORY_NAMES = [
 ];
 
 const state = {
+  mode: "premade",
+  premadeId: null,
   scenarioId: null,
   scenario: null,
+  workcellSpec: null,
+  workcellPreview: null,
   limits: {},
   gridCandidates: [],
   gridRefresh: null,
@@ -167,11 +171,21 @@ function setBusy(busy, text = "") {
   state.busy = busy;
   if ($("scenario")) $("scenario").disabled = busy;
   if ($("reloadScenario")) $("reloadScenario").disabled = busy;
-  actionButtons.forEach((id) => {
+  const allActions = [...actionButtons, "wcCheck", "wcSearch", "wcRobustness", "wcValidation"];
+  allActions.forEach((id) => {
     const button = $(id);
     if (!button) return;
     button.disabled = busy || button.dataset.off === "1";
   });
+  const customPanel = $("customPanel");
+  if (customPanel) customPanel.inert = busy;
+  const customBar = $("customBar");
+  if (customBar) {
+    customBar.querySelectorAll("button, select").forEach((control) => {
+      if (control.id === "wcImport") return;
+      control.disabled = busy;
+    });
+  }
   clearInterval(clock);
   statusEl.classList.remove("err");
   statusEl.textContent = "";
@@ -208,6 +222,29 @@ function showEmpty(show) {
   $("emptyState").hidden = !show;
 }
 
+function isCustomMode() {
+  return state.mode === "custom";
+}
+
+function payloadBase() {
+  if (isCustomMode()) {
+    if (!state.workcellSpec) throw new Error("Compile the custom workcell first.");
+    return { workcell: state.workcellSpec };
+  }
+  return { scenario: state.scenarioId };
+}
+
+function setBaseInputs(base) {
+  const ids = isCustomMode()
+    ? ["wcBaseX", "wcBaseY", "wcBaseZ", "wcBaseYaw"]
+    : ["bx", "by", "bz", "byaw"];
+  if (!$(ids[0])) return;
+  $(ids[0]).value = (base.x_mm ?? 0).toFixed(0);
+  $(ids[1]).value = (base.y_mm ?? 0).toFixed(0);
+  $(ids[2]).value = (base.z_mm ?? 0).toFixed(0);
+  $(ids[3]).value = (base.yaw_deg ?? 0).toFixed(0);
+}
+
 // ---------------------------------------------------------------- scenario
 
 async function loadScenarios() {
@@ -222,6 +259,7 @@ async function loadScenarios() {
   const known = data.scenarios.some((item) => item.id === wanted);
   select.value = known ? wanted : (data.scenarios[0]?.id ?? "");
   if (!select.value) throw new Error("no bundled scenarios were found on the server");
+  state.premadeId = select.value;
   await loadScenario(select.value);
 }
 
@@ -235,6 +273,8 @@ async function loadScenario(id) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `server returned ${response.status}`);
     if (token !== state.requestToken) return;
+    state.mode = "premade";
+    state.premadeId = id;
     state.scenarioId = id;
     state.scenario = data;
     state.limits = data.limits || {};
@@ -251,10 +291,10 @@ async function loadScenario(id) {
   }
 }
 
-function renderScenario() {
+function renderScenario(resetBase = true) {
   const d = state.scenario;
   if (!d) return;
-  $("scenario").value = d.id;
+  if (!isCustomMode()) $("scenario").value = d.id;
   $("scenarioName").textContent = d.name;
   $("scenarioDesc").textContent = `${d.description || "No description in the scenario file."} (${d.file})`;
 
@@ -274,10 +314,14 @@ function renderScenario() {
     <dt>IK restarts</dt><dd>${esc(d.run.restarts)}</dd>`;
 
   // Base pose defaults: first grid pose.
-  $("bx").value = (d.grid.xs_m[0] * 1000).toFixed(0);
-  $("by").value = (d.grid.ys_m[0] * 1000).toFixed(0);
-  $("bz").value = (d.grid.zs_m[0] * 1000).toFixed(0);
-  $("byaw").value = d.grid.yaws_deg[0].toFixed(0);
+  if (resetBase) {
+    setBaseInputs({
+      x_mm: d.grid.xs_m[0] * 1000,
+      y_mm: d.grid.ys_m[0] * 1000,
+      z_mm: d.grid.zs_m[0] * 1000,
+      yaw_deg: d.grid.yaws_deg[0],
+    });
+  }
 
   renderConfig();
   setupRobustness();
@@ -465,11 +509,14 @@ function setupValidation() {
 // ---------------------------------------------------------------- plan view
 
 function baseFromInputs() {
+  const ids = isCustomMode()
+    ? ["wcBaseX", "wcBaseY", "wcBaseZ", "wcBaseYaw"]
+    : ["bx", "by", "bz", "byaw"];
   return {
-    x_mm: Number($("bx").value) || 0,
-    y_mm: Number($("by").value) || 0,
-    z_mm: Number($("bz").value) || 0,
-    yaw_deg: Number($("byaw").value) || 0,
+    x_mm: Number($(ids[0])?.value) || 0,
+    y_mm: Number($(ids[1])?.value) || 0,
+    z_mm: Number($(ids[2])?.value) || 0,
+    yaw_deg: Number($(ids[3])?.value) || 0,
   };
 }
 
@@ -484,6 +531,10 @@ function cellStatusOf(items) {
 }
 
 function renderPlan() {
+  if (isCustomMode()) {
+    if (typeof window.renderCustomPreview === "function") window.renderCustomPreview();
+    return;
+  }
   const d = state.scenario;
   const svg = $("plan");
   if (!d || !d.plot) {
@@ -752,12 +803,15 @@ function renderCheck(data, seconds) {
 
 async function checkBase() {
   let base;
+  const ids = isCustomMode()
+    ? ["wcBaseX", "wcBaseY", "wcBaseZ", "wcBaseYaw"]
+    : ["bx", "by", "bz", "byaw"];
   try {
     base = {
-      x_mm: num("bx"),
-      y_mm: num("by"),
-      z_mm: num("bz"),
-      yaw_deg: num("byaw"),
+      x_mm: num(ids[0]),
+      y_mm: num(ids[1]),
+      z_mm: num(ids[2]),
+      yaw_deg: num(ids[3]),
     };
   } catch (err) {
     showError(err.message);
@@ -768,13 +822,20 @@ async function checkBase() {
 
 async function evaluatePose(base, scroll = false) {
   if (!state.scenarioId) return;
+  let basePayload;
+  try {
+    basePayload = payloadBase();
+  } catch (err) {
+    showError(err.message);
+    return;
+  }
   setBusy(true, "Evaluating placement");
   const started = performance.now();
   try {
     const response = await fetch("/api/evaluate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scenario: state.scenarioId, base }),
+      body: JSON.stringify({ ...basePayload, base }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `server returned ${response.status}`);
@@ -885,10 +946,7 @@ function searchView(body) {
   }
 
   function inspectPose(base, label) {
-    $("bx").value = base.x_mm.toFixed(0);
-    $("by").value = base.y_mm.toFixed(0);
-    $("bz").value = (base.z_mm ?? 0).toFixed(0);
-    $("byaw").value = (base.yaw_deg ?? 0).toFixed(0);
+    setBaseInputs(base);
     renderPlan();
     evaluatePose(
       { x_mm: base.x_mm, y_mm: base.y_mm, z_mm: base.z_mm ?? 0, yaw_deg: base.yaw_deg ?? 0 },
@@ -1103,6 +1161,13 @@ function countText(value) {
 
 async function searchGrid() {
   if (!state.scenarioId) return;
+  let scenarioPayload;
+  try {
+    scenarioPayload = payloadBase();
+  } catch (err) {
+    showError(err.message);
+    return;
+  }
   setBusy(true, "Searching the grid");
   const view = searchView();
   state.gridRefresh = () => view.refresh();
@@ -1112,7 +1177,7 @@ async function searchGrid() {
     const response = await fetch("/api/grid", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ scenario: state.scenarioId }),
+      body: JSON.stringify(scenarioPayload),
     });
     if (!response.ok) {
       const data = await response.json().catch(() => ({}));
@@ -1151,10 +1216,11 @@ async function runRobustness() {
   let trials;
   let seed;
   let maxPlacements;
+  const custom = isCustomMode();
   try {
-    trials = integer("rtrials");
-    seed = integer("rseed");
-    maxPlacements = integer("rplace");
+    trials = integer(custom ? "wcRobTrials" : "rtrials");
+    seed = integer(custom ? "wcRobSeed" : "rseed");
+    maxPlacements = integer(custom ? "wcRobPlacements" : "rplace");
   } catch (err) {
     showError(err.message);
     return;
@@ -1177,7 +1243,14 @@ async function runRobustness() {
     showError(`Placements must be between 1 and ${state.limits.max_robustness_placements} on this server.`);
     return;
   }
-  const collision = $("rcollision").checked;
+  const collision = (custom ? $("wcRobCollision") : $("rcollision")).checked;
+  let scenarioPayload;
+  try {
+    scenarioPayload = payloadBase();
+  } catch (err) {
+    showError(err.message);
+    return;
+  }
   setBusy(true, "Running robustness trials");
   showEmpty(false);
   try {
@@ -1185,7 +1258,7 @@ async function runRobustness() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        scenario: state.scenarioId,
+        ...scenarioPayload,
         trials,
         seed,
         max_placements: maxPlacements,
@@ -1301,9 +1374,10 @@ async function runValidation() {
   if (!state.scenarioId || !state.scenario?.validation) return;
   let factor;
   let maxPlacements;
+  const custom = isCustomMode();
   try {
-    factor = integer("dfactor");
-    maxPlacements = integer("dplace");
+    factor = integer(custom ? "wcDenseFactor" : "dfactor");
+    maxPlacements = integer(custom ? "wcDensePlacements" : "dplace");
   } catch (err) {
     showError(err.message);
     return;
@@ -1316,6 +1390,13 @@ async function runValidation() {
     showError(`Max placements must be between 1 and ${state.limits.max_dense_placements} on this server.`);
     return;
   }
+  let scenarioPayload;
+  try {
+    scenarioPayload = payloadBase();
+  } catch (err) {
+    showError(err.message);
+    return;
+  }
   setBusy(true, "Running dense continuity check");
   showEmpty(false);
   try {
@@ -1323,7 +1404,7 @@ async function runValidation() {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        scenario: state.scenarioId,
+        ...scenarioPayload,
         dense_factor: factor,
         max_placements: maxPlacements,
       }),

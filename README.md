@@ -48,6 +48,7 @@ industrial welding validation.
 | Welding work-angle / travel-angle constraints | Implemented; sampled angular grid, not industrial welding validation |
 | YAML scenarios, CLI, JSON and CSV export | Implemented |
 | Browser application: scenarios, full checks, robustness, dense check, plan view | Implemented for the bundled scenarios; see limits below |
+| Custom workcell editor: robot search, workpiece box, fixtures, seam on a workpiece face, evaluation options, preview, save/export/import | Implemented; see the custom workcell section and limits below |
 | Reachability map, optimizer, second robot | Unimplemented |
 | FK, Jacobian and IK against Robotics Toolbox | Implemented validation; UR10e only; IK is numeric and sampled (see `docs/FK_IK_VALIDATION.md`) |
 | Public live demo | Prepared, not deployed (`DEPLOYMENT.md`) |
@@ -223,7 +224,10 @@ the note that a pass is evidence at one spacing, not a proof.
 | `GET /api/health` | Liveness check for hosting. |
 | `GET /api/scenarios` | Approved scenario list with constraint flags. |
 | `GET /api/scenarios/<id>` | Parsed scenario configuration and plan-view geometry. |
-| `POST /api/evaluate` | One base pose with every enabled check. |
+| `GET /api/scenarios/<id>/workcell` | Editable custom-workcell definition copied from an approved scenario. |
+| `POST /api/workcells/compile` | Validate and compile a custom workcell, and return preview geometry and YAML. |
+| `POST /api/workcells/validate` | Safely reload a YAML export from the custom editor. |
+| `POST /api/evaluate` | One base pose with every enabled check. Accepts `{"scenario": id}` or `{"workcell": spec}`. |
 | `POST /api/grid` | Newline-delimited JSON stream of grid candidates. |
 | `POST /api/robustness` | Robustness experiment with validated overrides. |
 | `POST /api/validation` | Dense continuity check. |
@@ -231,9 +235,15 @@ the note that a pass is evidence at one spacing, not a proof.
 
 **Browser limits**
 
-- Only the bundled example scenarios in `scenarios/` are available. The
-  browser cannot name a server path, upload a YAML file or type a custom seam.
-  Add a YAML file to `scenarios/` and restart the server to add a scenario.
+- The premade selector lists only the bundled example scenarios in
+  `scenarios/`. The browser cannot name a server path. Custom workcells are
+  defined in the editor form and validated by the server. YAML import accepts
+  only files exported by the editor, up to the 32 KiB request body limit.
+- The custom editor supports the UR10e only, floor mounting or one fixed
+  upright pose, a box workpiece, box fixtures and planar seams on one
+  axis-aligned face of the workpiece. Wall mounting is shown as not supported
+  and is rejected by the compiler. Saved workcells stay in browser local
+  storage; export YAML for a portable copy.
 - Every engineering number comes from the Python engine. The frontend does no
   IK, forward kinematics, collision or welding calculations.
 - Trial counts above the server limit are rejected, not reduced. In the Render
@@ -243,7 +253,73 @@ the note that a pass is evidence at one spacing, not a proof.
   page repeats these limits; a green cell is not proof of a collision-free
   path or a qualified weld.
 
+## Custom workcell editor
+
+Switch to **Custom workcell** at the top of the page to build a cell from
+engineering concepts instead of raw world coordinates:
+
+- **Robot and mounting:** UR10e; floor mounting with a search region in world
+  millimetres, or one fixed upright base pose. Wall mounting is listed as not
+  supported and the compiler rejects it with a clear message. An advanced
+  section holds the TCP centring offset.
+- **Workpiece:** a box with length, width and height, a centre and a pose
+  (yaw, plus optional roll and pitch). The workpiece frame origin is the box
+  centre: +X is length, +Y is width, +Z is height. The box is the collision
+  object when collision screening is on; torch-side contact can be allowed.
+- **Fixtures and obstacles:** world-frame boxes with a pose, an
+  **Participate in collision checking** flag and an optional
+  **Allow torch-side contact** flag. Objects that do not participate stay in
+  the preview only.
+- **Welding seam:** a straight or multi-segment polyline given as `(u, v)`
+  millimetres on a named workpiece face (top, bottom, right, left, back,
+  front). The face normal is the surface normal and travel follows waypoint
+  order. Work angle, travel angle, tolerances, angle step and spin samples are
+  editable; with orientation off, tool +Z is the inward face normal.
+- **Evaluation settings:** joint-limit margin, IK restarts, seed, path
+  continuity, joint-jump limit, collision sampling (self-collision, adaptive
+  sampling, clearance threshold), robustness (trials, seed, required rate,
+  placements, pose ranges) and dense validation (factor, placements, optional
+  tool-deviation gate). All enabled checks run on the existing engine.
+- **Preview:** the server compiles the workcell and returns world geometry.
+  The page draws a plan view (world XY) and an elevation (world XZ) with the
+  workpiece box, fixtures, seam and travel arrow, surface normal, tool +Z
+  axis, workpiece frame axes, base candidates, the selected test base and an
+  optional maximum-reach circle. Drag the workpiece or a fixture box in either
+  view to change X and Y (plan) or X and Z (elevation); the form values follow.
+  This is a 2-D preview from real geometry, not a 3-D simulation.
+- **Test base pose:** set X, Y, Z and yaw and press **Evaluate placement**.
+  **Search grid**, **Run robustness** and **Run dense check** use the same
+  scenario API as the premade scenarios.
+- **Save and load:** saved definitions live in this browser (`localStorage`).
+  **Duplicate to custom** copies a premade scenario into the editor. **Export
+  YAML** writes the compiled scenario YAML plus a comment line with the
+  editor definition; the file runs in the CLI with the normal parser. **Import
+  YAML** reads a file with `yaml.safe_load`, checks that it parses as a
+  scenario and that its values match the embedded editor metadata, then
+  restores the form. The server never reads a path from the request and never
+  builds arbitrary Python objects.
+
+Custom workcell limits: UR10e only; floor or fixed upright pose only (base +Z
+vertical); planar seams on one axis-aligned face of a box workpiece; box
+fixtures only; no CAD import, CAD seam extraction, robot program, real-time
+control or full physics simulation. Duplicating a premade scenario wraps its
+seam in a new box (the original part shape is not stored in the scenario) and
+keeps its original collision behaviour. Sampled checks remain sampled.
+
 ## Screenshots
+
+Custom workcell screenshots were captured from the real page on 19 December
+2026 through Edge headless at 1440 px wide. Screenshot 02 is the real result
+of evaluating the default custom cell at base (-150, -150) mm after editing
+the workpiece height; screenshot 04 shows the unchanged premade
+`welding_seam.yaml` grid.
+
+| State | Screenshot |
+| --- | --- |
+| Custom workcell editor with compiled plan and elevation preview | `docs/screenshots/custom-workcell/01-custom-editor.png` |
+| Custom placement result after an edit (feasible, real engine result) | `docs/screenshots/custom-workcell/02-custom-evaluation.png` |
+| Custom workcell with an added fixture in both preview views | `docs/screenshots/custom-workcell/03-custom-fixture.png` |
+| Premade `welding_seam.yaml` grid unchanged beside the custom mode | `docs/screenshots/custom-workcell/04-premade-welding-seam.png` |
 
 Screenshots 01 to 06 were captured from the real v1 page on 18 December 2026
 through the Edge browser at 1440 px wide, except the narrow-screen view at
@@ -417,8 +493,11 @@ Limits that matter:
   Robotics Toolbox for Python 1.5.0 on the UR10e only; see
   `docs/FK_IK_VALIDATION.md`. It does not validate other robots, analytic IK
   branches, path-continuous IK or the whole workspace.
-- The browser interface covers the bundled scenarios and their engine checks.
-  It cannot load custom YAML or compute a new seam in the page.
+- The browser interface covers the bundled scenarios and the custom workcell
+  editor with their engine checks. Custom workcells are box geometry with
+  planar seams on one workpiece face; wall mounting is rejected; the preview
+  is 2-D, not a 3-D simulation. Imported YAML must be an editor export whose
+  metadata matches the scenario YAML.
 
 ## Validation results
 
@@ -428,8 +507,10 @@ output is in `STATUS.md`.
 
 | Check | Result |
 | --- | --- |
-| Local check (`python scripts/check.py`) | Compile, ruff, tests and all eight scenarios parse; 250 tests passed, 2 optional tests skipped (Python-FCL and Robotics Toolbox are not in the project environment) |
+| Local check (`python scripts/check.py`) | Compile, ruff, tests and all eight scenarios parse; 318 tests passed, 2 optional tests skipped (Python-FCL and Robotics Toolbox are not in the project environment) |
 | Web API tests (`tests/test_web.py`) | 20 tests: approved scenarios only, honest check statuses, grid vs CLI export parity, individual vs grid parity, robustness limits (no silent trial reduction), dense check, health/static/error codes, body-size limit, concurrency limit |
+| Custom workcell tests (`tests/test_workcell.py`) | 68 tests: analytic workpiece and seam transforms on all six faces, tool orientation, fixture placement and preview, YAML export and safe reload, tampered and unsafe YAML rejection, invalid geometry and pose rejection, all eight premade scenarios duplicated without geometry change, custom evaluation/grid/robustness/dense checks, HTTP routes and limits |
+| Custom workcell browser flow (19 December 2026, Edge headless) | Compiled default cell (25 candidates), edited workpiece height 300 to 310 mm and saw the seam world z change from 0.320 to 0.330 m, evaluated base (-150, -150) mm (feasible, 100 %, collision passed with 8 samples, 20.9 mm closest clearance, 7.8 s), added a fixture, exported YAML (3758 characters) and re-imported it (fixture restored), loaded all eight premade scenarios without errors, ran the `welding_seam` grid (2 of 3 feasible); no page errors |
 | Clean-clone install (December 2026) | Cloned `feature/v1-product` to a new folder, made a new virtual environment, ran `pip install -e ".[dev]"`, the CLI on `welding_orientation_failure.yaml`, and the web server: `/api/health` returned `status: ok` with 8 scenarios and the page and `/api/scenarios` returned HTTP 200 |
 | Convex distance against analytic formulas | 37 deterministic cases match the closed form within numerical round-off |
 | GJK against Python-FCL 0.7.0.11 | 82 pairs; 78 agree on the label; the 4 differences are exact-touch contact; 0 false negatives; maximum clearance error 5.6e-17 m |
@@ -546,6 +627,14 @@ A run moves through these stages:
    streams, robustness and dense validation; `web/server.py` handles HTTP,
    body-size limits, concurrency limits and security headers. The frontend
    displays results and draws the plan view; it does no robotics maths.
+8. `workcell.py` validates a custom workcell description and compiles it into
+   the existing scenario YAML schema, then passes the result through
+   `scenario.parse_scenario`. It also exports YAML with a metadata comment,
+   safely reloads such exports, copies a premade scenario into the editor and
+   computes preview geometry. `web/service.py` exposes compile, validate and
+   duplicate APIs and accepts `{"workcell": spec}` on the existing evaluation
+   endpoints. `web/static/workcell.js` is the editor front end; it shifts the
+   preview on drag and sends the edited values back to the server.
 
 ## Layout
 
@@ -561,6 +650,7 @@ workcellfit/
   validation.py dense re-check and tool deviation
   robustness.py Monte Carlo re-check, optional collision and interval
   scenario.py   YAML scenario parsing
+  workcell.py   custom workcell validation, compiler, YAML export/reload, premade copy
   cli.py        command line
   export.py     JSON and CSV
   web/          browser application: scenario catalog, service layer, server, static files
@@ -570,6 +660,7 @@ scripts/        check and measurement scripts
 tests/          unit and end-to-end tests, including web API tests
 docs/            FK/IK and collision validation reports
 docs/screenshots/v1/  screenshots of the v1 browser application and validation figure
+docs/screenshots/custom-workcell/  screenshots of the custom workcell editor and premade check
 requirements.txt, render.yaml, Dockerfile, DEPLOYMENT.md  deployment support
 ```
 

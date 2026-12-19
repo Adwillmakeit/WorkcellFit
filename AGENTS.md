@@ -43,8 +43,10 @@ runs the tests and parses every scenario. Use it before a commit. Add
 
 The viewer is `python -m workcellfit.web`. The v1 page loads approved bundled
 scenarios through `web/scenarios.py`, calls the engine through `web/service.py`
-and shows the grid and the outcome labels from `placement/outcome.py`. Make
-further design changes through a new decision in `PROJECT.md` section 16.
+and shows the grid and the outcome labels from `placement/outcome.py`. The
+custom workcell tab sends its form to `workcell.py`, which compiles it into the
+same scenario schema before the engine runs. Make further design changes
+through a new decision in `PROJECT.md` section 16.
 
 ## Repository map
 
@@ -63,15 +65,17 @@ workcellfit/
   validation.py       dense re-check of a placement, tool-deviation report
   robustness.py       Monte Carlo pose perturbation, optional collision, Wilson interval
   scenario.py         YAML scenario parsing and validation
+  workcell.py         custom workcell validation, compiler, YAML export/reload, premade copy
   cli.py              command line and summary output
   export.py           JSON and CSV result documents
-  web/                local viewer: live base grid and per-cell details
+  web/                local viewer: live base grid, per-cell details, custom workcell editor
 data/robots/          pinned UR10e description; provenance in SOURCES.md
 scenarios/            reproducible example scenarios
 scripts/              measurement and check scripts
 tests/                pytest suite, synthetic arms plus the UR10e
 BENCHMARKS.md         measured runs, settings, runtimes and manual browser rows
 docs/                 validation reports (FK_IK_VALIDATION.md, COLLISION_VALIDATION.md) and screenshots
+                      (v1/ and custom-workcell/)
 ```
 
 ## Data flow
@@ -88,6 +92,9 @@ docs/                 validation reports (FK_IK_VALIDATION.md, COLLISION_VALIDAT
    check, with optional collision; `validation` densifies the seam (keeping the
    process constraint) and re-runs the path check.
 5. `cli.py` prints the summary and `export.py` writes JSON and CSV.
+6. For a custom workcell, `workcell.py` validates the engineering description
+   and builds the scenario document that step 1 parses. The compiled scenario
+   then follows the same engine path as a premade scenario.
 
 The base pose search is exhaustive on a grid. There is no optimizer and no
 reachability map yet.

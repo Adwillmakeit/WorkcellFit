@@ -51,7 +51,15 @@ from workcellfit.web.scenarios import (
     load_approved,
     project_root,
     scenario_detail,
+    scenario_detail_for,
     scenario_summary,
+)
+from workcellfit.workcell import (
+    compile_workcell,
+    export_yaml,
+    parse_exported_yaml,
+    preview_geometry,
+    workcell_from_scenario,
 )
 
 MAX_BODY_BYTES = 32 * 1024
@@ -385,18 +393,83 @@ def scenario_payload(scenario_id: str) -> dict:
         raise ValueError(str(exc)) from None
 
 
-def _scenario_from_payload(payload: dict) -> Scenario:
-    scenario_id = payload.get("scenario")
-    if not isinstance(scenario_id, str) or not scenario_id:
-        raise ValueError("scenario id is required")
-    scenario, _path = load_approved(scenario_id)
+def _scenario_from_payload(payload: dict) -> tuple[Scenario, str]:
+    """Resolve either an approved scenario id or a custom workcell object."""
+    if "workcell" in payload:
+        compiled = compile_workcell(payload["workcell"])
+        scenario = compiled.scenario
+        scenario_id = payload.get("scenario") or compiled.workcell["name"]
+        if not isinstance(scenario_id, str) or not scenario_id:
+            raise ValueError("scenario id must be a non-empty string")
+    else:
+        scenario_id = payload.get("scenario")
+        if not isinstance(scenario_id, str) or not scenario_id:
+            raise ValueError("scenario id is required")
+        scenario, _path = load_approved(scenario_id)
     if scenario.grid.count > limits()["max_candidates"]:
         raise LimitError(
             f"scenario grid has {scenario.grid.count} candidates; this server allows "
-            f"at most {limits()['max_candidates']}"
+            f"at most {limits()['max_candidates']}. Increase the step or narrow the bounds."
         )
-    return scenario
+    return scenario, scenario_id
 
+
+def _workcell_bundle(compiled) -> dict:
+    """Compiled custom workcell plus the same detail shape as a premade scenario."""
+    server_limits = limits()
+    workcell = compiled.workcell
+    detail = scenario_detail_for(
+        compiled.scenario,
+        workcell["name"],
+        file_name="custom-workcell.yaml",
+        description=(
+            "Custom workcell compiled through the normal scenario parser. "
+            "World frame in metres; editor poses in millimetres."
+        ),
+        limits=server_limits,
+    )
+    detail["custom"] = True
+    return {
+        "workcell": workcell,
+        "scenario": detail,
+        "compiled": compiled.document,
+        "yaml": export_yaml(workcell),
+        "preview": preview_geometry(compiled),
+        "limits": server_limits,
+        "candidate_limit_exceeded": compiled.scenario.grid.count
+        > server_limits["max_candidates"],
+    }
+
+
+def workcell_compile_payload(payload: dict) -> dict:
+    """Validate, compile and preview a structured custom workcell."""
+    if "workcell" not in payload:
+        raise ValueError("workcell is required")
+    compiled = compile_workcell(payload["workcell"])
+    return _workcell_bundle(compiled)
+
+
+def workcell_validate_payload(payload: dict) -> dict:
+    """Safely reload a YAML export through safe_load, parse_scenario and metadata check."""
+    if "yaml" not in payload:
+        raise ValueError("yaml text is required")
+    compiled = parse_exported_yaml(payload["yaml"])
+    return _workcell_bundle(compiled)
+
+
+def duplicate_scenario_payload(scenario_id: str) -> dict:
+    """Make an editable custom workcell from a bundled premade scenario."""
+    scenario, path = load_approved(scenario_id)
+    copy_name = f"{scenario.name}_copy"
+    if len(copy_name) > 64:
+        copy_name = (scenario.name[:58] + "_copy")[:64]
+    spec = workcell_from_scenario(scenario, name=copy_name)
+    compiled = compile_workcell(spec)
+    return {
+        "source_scenario": scenario_id,
+        "source_file": path.name,
+        "workcell": compiled.workcell,
+    }
 
 def _base_pose(scenario: Scenario, base: dict) -> np.ndarray:
     if base is None:
@@ -443,15 +516,15 @@ def _integer(value, name: str) -> int:
 
 
 def evaluate_scenario(payload: dict) -> dict:
-    """Evaluate one base pose for a bundled scenario with the full engine."""
-    scenario = _scenario_from_payload(payload)
+    """Evaluate one base pose for a bundled or custom scenario with the full engine."""
+    scenario, scenario_id = _scenario_from_payload(payload)
     base_pose = _base_pose(scenario, payload.get("base") or {})
     started = time.perf_counter()
     result = _evaluate_pose(scenario, base_pose)
     elapsed = time.perf_counter() - started
     record = placement_record(result, scenario)
     return {
-        "scenario": payload.get("scenario"),
+        "scenario": scenario_id,
         "result": record,
         "elapsed_s": round(elapsed, 3),
         "path_enabled": scenario.path is not None,
@@ -476,9 +549,9 @@ class ScenarioSearchPlan:
 
 
 def grid_plan(payload: dict) -> ScenarioSearchPlan:
-    scenario = _scenario_from_payload(payload)
+    scenario, scenario_id = _scenario_from_payload(payload)
     return ScenarioSearchPlan(
-        scenario_id=payload["scenario"],
+        scenario_id=scenario_id,
         scenario=scenario,
         checker=_collision_checker(scenario),
         collision_settings=_path_check_settings(scenario),
@@ -528,10 +601,10 @@ def _scenario_results(scenario: Scenario):
 
 def robustness_payload(payload: dict) -> dict:
     """Run the configured robustness experiment with explicit, validated limits."""
-    scenario = _scenario_from_payload(payload)
+    scenario, scenario_id = _scenario_from_payload(payload)
     if scenario.robustness is None:
         raise ValueError(
-            f"scenario {payload.get('scenario')!r} has no robustness block; nothing to run"
+            f"scenario {scenario_id!r} has no robustness block; nothing to run"
         )
     server_limits = limits()
     settings = scenario.robustness
@@ -591,7 +664,7 @@ def robustness_payload(payload: dict) -> dict:
     )
     document = robustness_document(comparison)
     return {
-        "scenario": payload.get("scenario"),
+        "scenario": scenario_id,
         "robustness": document,
         "requested": {
             "trials": settings.trials,
@@ -607,10 +680,10 @@ def robustness_payload(payload: dict) -> dict:
 
 def validation_payload(payload: dict) -> dict:
     """Run the dense continuity check for the scenario's feasible placements."""
-    scenario = _scenario_from_payload(payload)
+    scenario, scenario_id = _scenario_from_payload(payload)
     if scenario.validation is None:
         raise ValueError(
-            f"scenario {payload.get('scenario')!r} has no validation block; nothing to run"
+            f"scenario {scenario_id!r} has no validation block; nothing to run"
         )
     server_limits = limits()
     settings = scenario.validation
@@ -651,7 +724,7 @@ def validation_payload(payload: dict) -> dict:
         collision_settings=collision_settings,
     )
     return {
-        "scenario": payload.get("scenario"),
+        "scenario": scenario_id,
         "validation": dense_document(validation),
         "requested": {
             "dense_factor": settings.dense_factor,

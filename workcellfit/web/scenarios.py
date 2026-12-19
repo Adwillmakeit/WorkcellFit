@@ -218,16 +218,19 @@ def _process_detail(scenario: Scenario, process_doc: dict) -> dict:
     return detail
 
 
-def scenario_summary(scenario_id: str) -> dict:
-    """Short metadata for the selector, derived from the parsed scenario."""
-    scenario, path = load_approved(scenario_id)
-    constraints = {
+def _constraints(scenario: Scenario) -> dict:
+    return {
         "path_continuity": scenario.path is not None,
         "collision": scenario.collision is not None,
         "process": scenario.process is not None,
         "robustness": scenario.robustness is not None,
         "validation": scenario.validation is not None,
     }
+
+
+def scenario_summary(scenario_id: str) -> dict:
+    """Short metadata for the selector, derived from the parsed scenario."""
+    scenario, path = load_approved(scenario_id)
     return {
         "id": scenario_id,
         "name": scenario.name,
@@ -236,13 +239,31 @@ def scenario_summary(scenario_id: str) -> dict:
         "robot": scenario.robot,
         "waypoints": scenario.seam.n_waypoints,
         "candidates": scenario.grid.count,
-        "constraints": constraints,
+        "constraints": _constraints(scenario),
     }
 
 
 def scenario_detail(scenario_id: str, limits: dict | None = None) -> dict:
     """Everything the page shows about one scenario, from the parsed data."""
     scenario, path = load_approved(scenario_id)
+    return scenario_detail_for(
+        scenario,
+        scenario_id,
+        file_name=path.name,
+        description=_description(path),
+        limits=limits,
+    )
+
+
+def scenario_detail_for(
+    scenario: Scenario,
+    scenario_id: str,
+    *,
+    file_name: str = "custom-workcell.yaml",
+    description: str = "",
+    limits: dict | None = None,
+) -> dict:
+    """Display detail for a parsed scenario that has no catalog file."""
     process_doc = _process_detail(scenario, process_document(scenario))
     collision_doc = collision_document(scenario)
     robust = None
@@ -276,7 +297,14 @@ def scenario_detail(scenario_id: str, limits: dict | None = None) -> dict:
     seam = scenario.seam
     axis = seam.torch_axis
     return {
-        **scenario_summary(scenario_id),
+        "id": scenario_id,
+        "name": scenario.name,
+        "file": file_name,
+        "description": description,
+        "robot": scenario.robot,
+        "waypoints": scenario.seam.n_waypoints,
+        "candidates": scenario.grid.count,
+        "constraints": _constraints(scenario),
         "run": {"seed": scenario.seed, "restarts": scenario.restarts},
         "criteria": {
             "required_waypoint_pass_rate": scenario.criteria.required_waypoint_pass_rate,

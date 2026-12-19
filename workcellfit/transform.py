@@ -37,6 +37,12 @@ def rpy_to_matrix(rpy) -> np.ndarray:
     return rot_z(yaw) @ rot_y(pitch) @ rot_x(roll)
 
 
+def rpy_from_matrix(rotation: np.ndarray) -> np.ndarray:
+    """URDF fixed-axis roll, pitch, yaw for a rotation matrix."""
+    matrix = np.asarray(rotation, dtype=float).reshape(3, 3)
+    return Rotation.from_matrix(matrix).as_euler("xyz")
+
+
 def transform(xyz=(0.0, 0.0, 0.0), rpy=(0.0, 0.0, 0.0)) -> np.ndarray:
     """4x4 transform from a URDF ``xyz rpy`` pair."""
     t = np.eye(4)

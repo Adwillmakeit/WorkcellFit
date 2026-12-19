@@ -34,8 +34,10 @@ numbers, runtimes and the manual browser observations are in `BENCHMARKS.md`.
 | Welding work-angle and travel-angle constraints | `processes/base.py`, `processes/welding.py`, `tasks/seam.py` | `test_process_welding.py` | `welding_seam.yaml`, `welding_orientation_failure.yaml` | sampled angular grid; fixed tool/TCP convention; no stand-off check; not industrial welding validation |
 | Scenario parsing | `scenario.py` | `test_scenario.py` | `scenarios/*.yaml` | unknown keys are rejected |
 | CLI, JSON and CSV export | `cli.py`, `export.py` | `test_cli.py`, `test_examples.py` | all scenarios | — |
-| Browser application: scenario selector, parsed configuration, single placement check, live grid, cell inspect, plan view | `web/scenarios.py`, `web/service.py`, `web/server.py`, `web/static/` | `test_web.py`, browser verification | `python -m workcellfit.web`, `docs/screenshots/v1/` | approved bundled scenarios only; no YAML upload or custom seam; legacy typed endpoints kept for compatibility |
+| Browser application: scenario selector, parsed configuration, single placement check, live grid, cell inspect, plan view | `web/scenarios.py`, `web/service.py`, `web/server.py`, `web/static/` | `test_web.py`, browser verification | `python -m workcellfit.web`, `docs/screenshots/v1/` | premade selector lists approved bundled scenarios only; legacy typed endpoints kept for compatibility |
 | Browser robustness, dense validation and over-limit handling | `web/service.py`, `web/server.py` | `test_web.py` | robustness and dense buttons on `robust_collision_demo.yaml`, `path_seam.yaml` | limits enforced; trial counts never silently reduced; no estimated completion percentage |
+| Custom workcell model, validation, compiler to scenario YAML, preview geometry, YAML export and safe reload | `workcell.py` | `test_workcell.py` | `POST /api/workcells/compile`, custom editor tab | UR10e only; floor and fixed upright custom pose only (wall mounting is rejected); box workpiece; planar seam on one axis-aligned face; box fixtures; max 8 fixtures, 200 seam waypoints, 5000 grid candidates; exported YAML must match its metadata to reload |
+| Custom workcell editor: robot search, workpiece box, fixtures, seam on a face, evaluation options, drag preview, saved workcells, export/import, premade duplication | `web/static/workcell.js`, `web/static/index.html`, `web/static/style.css`, `web/service.py`, `web/server.py` | `test_workcell.py` HTTP tests, browser verification | `python -m workcellfit.web`, `docs/screenshots/custom-workcell/` | saved definitions in browser `localStorage`; import accepts only editor exports up to the 32 KiB request body; 2-D plan/elevation preview, not a 3-D simulation; duplicated premade wraps its seam in a new box and keeps its collision behaviour |
 | Deployment support: `PORT`/host env, `/api/health`, request limits, Render blueprint, Dockerfile | `web/server.py`, `web/scenarios.py`, `render.yaml`, `Dockerfile`, `DEPLOYMENT.md` | `test_web.py` HTTP tests | `DEPLOYMENT.md` | prepared and checked locally; not publicly deployed; Docker build not tested on this machine |
 | Free-spin sensitivity measurement | `scripts/spin_sensitivity.py` | not a test | script run | numbers are machine-specific |
 | Monte Carlo robustness, failure categories and Wilson interval | `robustness.py` | `test_robustness.py` | `robust_path_seam.yaml`, `robust_compare.yaml`, `robust_collision_demo.yaml`, `scripts/robustness_collision_compare.py` | sampled path check; optional sampled collision per trial; kinematic-only mode kept with `robustness.collision: false`; base and part pose move; process orientation failure is reported as `orientation_failure`; interval is approximate; pass rate is observed, not a reliability guarantee |
@@ -139,6 +141,45 @@ JSON records with the API grid stream and robustness endpoint (same seed,
 same scenario). Results are recorded in `BENCHMARKS.md` section 11. Grid
 comparisons covered `welding_seam.yaml`, `welding_orientation_failure.yaml`,
 `collision_seam.yaml` and `robust_collision_demo.yaml`.
+
+## Custom workcell evidence
+
+Added on `feature/custom-workcell`, December 2026. The custom workcell is a
+pure-Python compiler layer (`workcell.py`) in front of the existing engine.
+It validates an engineering description, writes the existing scenario schema
+and calls `scenario.parse_scenario`; no engine module imports it and the engine
+was not changed.
+
+| Check | Result |
+| --- | --- |
+| Analytic frame tests (`test_workcell.py`) | Workpiece box centred on its frame; all six faces map `(u, v)` to the expected local point, normal, u and v axes; yaw 90° moves the seam and frame axes as hand-calculated; disabled orientation uses the inward face normal |
+| Fixture and preview tests | Participating boxes become collision fixtures, preview-only objects do not; rotated 200 × 100 mm box footprint is 100 × 200 mm on the expected bounds; collision can be switched off completely |
+| Export and reload tests | Exported YAML loads with `load_scenario` and runs in the CLI; safe reload restores the workcell; changed YAML body, wrong metadata, missing metadata, premade YAML, empty, oversized, malformed and Python-object YAML are rejected with clear errors |
+| Invalid input tests | 45 cases rejected: non-positive sizes, NaN poses, seam outside the face, duplicate points, wrong point count, bad face, angle limits, wall mounting, unsupported robot, negative floor z, reversed bounds, candidate cap, fixture name and count errors, bad sampling, margins, trials, ranges and dependent options |
+| Premade compatibility tests | All eight bundled scenarios copy into the editor and compile; seam world positions (within 3e-5 m), waypoint counts, grid counts, process/collision/robustness/validation presence and settings match the original; export/reload keeps the copy; premade files are unchanged |
+| Custom engine tests | Single evaluation, grid stream, robustness and dense validation run for a custom workcell and match the same engine result structure; over-limit grid is rejected with `LimitError` |
+| Local check | `python scripts/check.py`: compile, ruff, 318 tests passed, 2 optional tests skipped, all eight scenarios parse |
+| Browser flow (Edge headless, 1440 px, 19 December 2026) | Real page: custom tab compiled default cell (25 candidates); workpiece height 300 → 310 mm moved seam world z 0.320 → 0.330 m; evaluated base (-150, -150) mm: feasible, 100 % waypoints, all six check states honest, 8 collision samples, 20.9 mm closest clearance, 7.8 s; added a fixture (both preview views updated); exported `custom_cell.yaml` (3758 characters) and imported it back (fixture restored, 25 candidates); loaded all eight premade scenarios with no error; ran `welding_seam` grid: 2 of 3 bases feasible, 1 orientation failure; no page errors |
+| Premade first-pose evaluation | `collision_seam`, `path_seam`, `robust_compare`, `robust_path_seam`, `straight_seam`, `welding_orientation_failure`, `welding_seam` feasible; `robust_collision_demo` at x = -0.2 m is `collision_failure` as before (collision enabled, 1 of 3 candidates feasible) |
+
+Screenshots captured from the real page on 19 December 2026 are in
+`docs/screenshots/custom-workcell/`:
+
+- `01-custom-editor.png`: custom editor with compiled plan and elevation preview.
+- `02-custom-evaluation.png`: placement result for the edited custom cell.
+- `03-custom-fixture.png`: custom cell with an added fixture in both views.
+- `04-premade-welding-seam.png`: premade `welding_seam.yaml` grid, unchanged.
+
+Custom workcell limits: UR10e only; floor or fixed upright pose only (base +Z
+vertical; wall mounting is listed but rejected by the compiler because the
+base grid stores only x, y, z and yaw); box workpiece with planar seam on one
+axis-aligned face; box fixtures and obstacles; no CAD import, seam extraction,
+robot program, real-time control or physics simulation. Preview geometry is
+2-D plan/elevation from server values. Imported YAML must be an editor export
+whose scenario values match the embedded workcell metadata; requests are
+capped at 32 KiB. Duplicating a premade scenario creates a new workpiece box
+around its seam and keeps the original collision behaviour (the part itself
+was not a collision fixture in the premade scenarios).
 
 ## CI workflow evidence
 

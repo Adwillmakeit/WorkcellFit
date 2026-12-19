@@ -69,6 +69,7 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
+  white-space: nowrap;
 }
 .scenariofield select {
   padding: 6px 10px;
@@ -410,6 +411,68 @@ thead th { color: var(--muted); font-size: 11px; text-transform: uppercase; lett
 }
 .warnnote { border-left-color: #e5a13a; color: var(--warn); background: #fef8ec; }
 .robustgrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+
+/* Custom workcell editor */
+.modeswitch { display: inline-flex; padding: 3px; border: 1px solid var(--line); border-radius: 9px; background: #fff; flex: none; }
+.modebtn {
+  padding: 5px 11px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.modebtn.on { background: var(--accent-soft); color: var(--accent); }
+.barcontents { display: flex; align-items: center; gap: 12px; flex: 1 1 520px; flex-wrap: wrap; }
+.barcontents[hidden] { display: none; }
+.bar-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.wcviews { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+.wcview { min-width: 0; }
+.wcview h3 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+#wcPlan, #wcElev {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #fbfcfe;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  touch-action: none;
+}
+#wcPlan > :not(.wcdrag), #wcElev > :not(.wcdrag) { pointer-events: none; }
+.wcdrag { cursor: move; touch-action: none; }
+.wcdrag:hover polygon { stroke-width: 2.4; }
+.wc-dragging { cursor: grabbing; }
+.wc-dragging .wcdrag { cursor: grabbing; }
+.wcwp { fill: #e8efff; stroke: #1d4ed8; }
+.wcobj-col { fill: #e2e8f0; stroke: #64748b; }
+.wcobj-preview { fill: #ffffff; stroke: #94a3b8; stroke-dasharray: 5 4; }
+.wcframes { margin-top: 12px; }
+.wcframes summary { cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); padding: 4px 0; }
+.objrow {
+  margin: 10px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fbfcfe;
+}
+.objhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.objhead strong { font-size: 12px; }
+.objhead .objdel { padding: 3px 8px; font-size: 11px; }
+.objrow .row3, .objrow .row2 { margin-bottom: 8px; }
+.seampoints { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.seamrow { display: grid; grid-template-columns: 28px 1fr 1fr 34px; gap: 6px; align-items: end; }
+.seamlabel { font-size: 12px; font-weight: 700; color: var(--muted); padding-bottom: 8px; }
+.seamdel { padding: 6px 0; font-size: 14px; line-height: 1; }
+.seamactions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.seamactions button[hidden] { display: none; }
+.wcscene { display: flex; gap: 8px; align-items: center; }
+.wcchips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sw-nocollision { background: #ffffff; border: 1px dashed #94a3b8; }
+.hint.err { color: var(--bad); font-weight: 600; }
+@media (max-width: 1100px) {
+  .wcviews { grid-template-columns: 1fr; }
+}
 
 @media (max-width: 980px) {
   .layout { grid-template-columns: 1fr; padding: 14px; }

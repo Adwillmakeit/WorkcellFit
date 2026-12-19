@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WorkcellFit — UR10e base placement</title>
+  <title>WorkcellFit — UR10e workcell and base placement</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d4ed8'/%3E%3Cpath d='M9 21h14M16 9v12' stroke='white' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="/style.css">
 </head>
@@ -14,9 +14,9 @@
         <h1>WorkcellFit</h1>
         <span class="chip">v1 · engineering check</span>
       </div>
-      <p class="sub">Where should the welding robot stand? Checks a seam against the UR10e reach,
-        joint limits, path continuity, optional sampled collision and welding orientation limits
-        for one base pose or a base grid. The Python engine does every calculation.</p>
+      <p class="sub">Configure a welding workcell or pick a premade scenario. Checks the UR10e reach,
+        joint limits, path continuity, optional sampled collision, clearance and welding orientation
+        limits for one base pose or a base grid. The Python engine does every calculation.</p>
       <ul class="tags">
         <li>UR10e · tool0</li>
         <li>own FK / Jacobian / IK</li>
@@ -25,17 +25,41 @@
     </div>
   </header>
 
-  <section class="scenariobar" aria-label="Scenario selection">
-    <div class="scenariofield">
-      <label for="scenario">Scenario</label>
-      <select id="scenario" aria-label="Bundled scenario"></select>
+  <section class="scenariobar" aria-label="Scenario mode and selection">
+    <div class="modeswitch" role="tablist" aria-label="Scenario mode">
+      <button id="modePremade" class="modebtn on" type="button" role="tab" aria-selected="true">Premade scenarios</button>
+      <button id="modeCustom" class="modebtn" type="button" role="tab" aria-selected="false">Custom workcell</button>
     </div>
-    <p id="scenarioDesc" class="scenariodesc"></p>
-    <button id="reloadScenario" type="button" class="ghost" title="Reload this scenario from the server">Reload</button>
+
+    <div id="premadeBar" class="barcontents">
+      <div class="scenariofield">
+        <label for="scenario">Scenario</label>
+        <select id="scenario" aria-label="Bundled scenario"></select>
+      </div>
+      <p id="scenarioDesc" class="scenariodesc"></p>
+      <button id="duplicatePremade" type="button" class="ghost" title="Copy this premade scenario into an editable custom workcell">Duplicate to custom</button>
+      <button id="reloadScenario" type="button" class="ghost" title="Reload this scenario from the server">Reload</button>
+    </div>
+
+    <div id="customBar" class="barcontents" hidden>
+      <div class="scenariofield">
+        <label for="wcSaved">Saved workcells</label>
+        <select id="wcSaved" aria-label="Saved custom workcells"></select>
+      </div>
+      <p id="wcSavedDesc" class="scenariodesc">Saved definitions stay in this browser. Export YAML for a portable copy.</p>
+      <div class="bar-actions">
+        <button id="wcNew" type="button" class="ghost">New</button>
+        <button id="wcSave" type="button" class="ghost">Save</button>
+        <button id="wcDuplicate" type="button" class="ghost">Duplicate</button>
+        <button id="wcExport" type="button" class="ghost">Export YAML</button>
+        <button id="wcImportBtn" type="button" class="ghost">Import YAML</button>
+        <input id="wcImport" type="file" accept=".yaml,.yml,text/yaml,application/x-yaml" hidden>
+      </div>
+    </div>
   </section>
 
   <main class="layout">
-    <aside class="panel" aria-label="Scenario configuration and actions">
+    <aside class="panel" id="premadePanel" aria-label="Premade scenario configuration and actions">
       <fieldset>
         <legend>Scenario <span class="unit" id="scenarioName"></span></legend>
         <div id="constraintList" class="constraints" aria-label="Enabled constraints"></div>
@@ -89,8 +113,264 @@
       </fieldset>
     </aside>
 
+    <aside class="panel" id="customPanel" hidden aria-label="Custom workcell editor">
+      <div id="wcEditorForm">
+        <fieldset>
+          <legend>Workcell <span class="unit">engineering definition</span></legend>
+          <label>Name<input id="wcName" type="text" maxlength="64" autocomplete="off" spellcheck="false"></label>
+          <p id="wcStatus" class="status" role="status" aria-live="polite"></p>
+          <p class="hint"><b>Frames.</b> World origin is the robot cell datum (+X, +Y, +Z up).
+            Workpiece frame origin is the box centre: +X length, +Y width, +Z height.
+            Seam points are millimetres on one workpiece face. The solver receives metres.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>Robot &amp; mounting</legend>
+          <div class="row2">
+            <label>Robot model
+              <select id="wcRobot">
+                <option value="ur10e">UR10e · tool0</option>
+              </select>
+            </label>
+            <label>Mounting
+              <select id="wcMounting">
+                <option value="floor">Floor (+Z up)</option>
+                <option value="custom_pose">Fixed custom pose</option>
+                <option value="wall">Wall (not supported)</option>
+              </select>
+            </label>
+          </div>
+          <div id="wcWallNote" class="note warnnote" hidden>
+            <b>Wall mounting is not supported.</b> The current base grid stores only x, y, z and
+            yaw, so a tilted base +Z axis cannot be represented. WorkcellFit does not claim to
+            validate wall mounting. Use floor or fixed custom pose.
+          </div>
+          <div id="wcFloorSearch">
+            <p class="hint">Base placement search region in world millimetres. Floor mounting keeps
+              base +Z vertical; z is base plate or pedestal height and must be zero or positive.</p>
+            <div class="row2">
+              <label>X min (mm)<input id="wcSxMin" type="number" step="10"></label>
+              <label>X max (mm)<input id="wcSxMax" type="number" step="10"></label>
+            </div>
+            <div class="row2">
+              <label>Y min (mm)<input id="wcSyMin" type="number" step="10"></label>
+              <label>Y max (mm)<input id="wcSyMax" type="number" step="10"></label>
+            </div>
+            <div class="row2">
+              <label>Z min (mm)<input id="wcSzMin" type="number" step="10"></label>
+              <label>Z max (mm)<input id="wcSzMax" type="number" step="10"></label>
+            </div>
+            <div class="row2">
+              <label>Yaw min (°)<input id="wcSyawMin" type="number" step="5"></label>
+              <label>Yaw max (°)<input id="wcSyawMax" type="number" step="5"></label>
+            </div>
+            <div class="row2">
+              <label>Placement step (mm)<input id="wcStep" type="number" min="1" step="5"></label>
+              <label>Yaw step (°)<input id="wcStepYaw" type="number" min="1" step="5"></label>
+            </div>
+            <p id="wcCandidates" class="hint"></p>
+          </div>
+          <div id="wcFixedPose" hidden>
+            <p class="hint">One fixed upright base pose in the world frame. Base +Z is vertical.</p>
+            <div class="row2">
+              <label>Base X (mm)<input id="wcFx" type="number" step="10"></label>
+              <label>Base Y (mm)<input id="wcFy" type="number" step="10"></label>
+            </div>
+            <div class="row2">
+              <label>Base Z (mm)<input id="wcFz" type="number" step="10"></label>
+              <label>Base yaw (°)<input id="wcFyaw" type="number" step="5"></label>
+            </div>
+          </div>
+          <details class="advanced">
+            <summary>Advanced robot frame</summary>
+            <div class="row3">
+              <label>TCP X (mm)<input id="wcTcpX" type="number" step="1"></label>
+              <label>TCP Y (mm)<input id="wcTcpY" type="number" step="1"></label>
+              <label>TCP Z (mm)<input id="wcTcpZ" type="number" step="1"></label>
+            </div>
+            <p class="hint">Tool centring offset added after tool0 along the base frame axes.</p>
+          </details>
+        </fieldset>
+
+        <fieldset>
+          <legend>Workpiece <span class="unit">box in world frame</span></legend>
+          <div class="row3">
+            <label>Length X (mm)<input id="wcWpX" type="number" min="1" step="10"></label>
+            <label>Width Y (mm)<input id="wcWpY" type="number" min="1" step="10"></label>
+            <label>Height Z (mm)<input id="wcWpZ" type="number" min="1" step="5"></label>
+          </div>
+          <div class="row3">
+            <label>Centre X (mm)<input id="wcWx" type="number" step="10"></label>
+            <label>Centre Y (mm)<input id="wcWy" type="number" step="10"></label>
+            <label>Centre Z (mm)<input id="wcWz" type="number" step="10"></label>
+          </div>
+          <label class="wide">Pose yaw about world +Z (°)<input id="wcWyaw" type="number" step="5"></label>
+          <details class="advanced">
+            <summary>Advanced pose (roll and pitch)</summary>
+            <div class="row2">
+              <label>Roll (°)<input id="wcWroll" type="number" step="1"></label>
+              <label>Pitch (°)<input id="wcWpitch" type="number" step="1"></label>
+            </div>
+            <p class="hint">Pose order is URDF fixed-axis roll, pitch, yaw: Rz(yaw) · Ry(pitch) · Rx(roll).</p>
+          </details>
+          <label class="check"><input id="wcWpCollision" type="checkbox"> Include workpiece in collision screening</label>
+          <label class="check"><input id="wcWpAllowTool" type="checkbox"> Allow torch-side contact (ignore wrist_3 for the workpiece)</label>
+          <p class="hint">The box is centred on the workpiece frame origin. The seam face is the
+            outer surface of this box.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>Fixtures &amp; obstacles</legend>
+          <p class="hint">World-frame boxes. Only objects marked “Participate in collision checking”
+            are sent to the collision checker; all objects stay visible in the preview. Drag a box
+            in the plan view to move it in X and Y.</p>
+          <div id="wcFixtureList"></div>
+          <button id="wcAddFixture" type="button" class="ghost">Add fixture or obstacle</button>
+        </fieldset>
+
+        <fieldset>
+          <legend>Welding seam <span class="unit">relative to workpiece face</span></legend>
+          <div class="row2">
+            <label>Seam type
+              <select id="wcSeamMode">
+                <option value="straight">Straight</option>
+                <option value="multi">Multi-segment</option>
+              </select>
+            </label>
+            <label>Workpiece face (surface normal)
+              <select id="wcSeamFace">
+                <option value="top">+Z top face</option>
+                <option value="bottom">-Z bottom face</option>
+                <option value="right">+X right face</option>
+                <option value="left">-X left face</option>
+                <option value="back">+Y back face</option>
+                <option value="front">-Y front face</option>
+              </select>
+            </label>
+          </div>
+          <p id="wcSeamFrame" class="hint"></p>
+          <div id="wcSeamPoints" class="seampoints"></div>
+          <div class="seamactions">
+            <button id="wcAddPoint" type="button" class="ghost" hidden>Add waypoint</button>
+            <button id="wcReverseSeam" type="button" class="ghost">Reverse travel direction</button>
+          </div>
+          <p id="wcSeamLength" class="hint"></p>
+          <div class="row2">
+            <label>Spin samples<input id="wcSpin" type="number" min="1" max="72" step="1"></label>
+            <label>Angle step (°, blank = nominal + bounds)<input id="wcAngleStep" type="number" min="0.1" max="45" step="0.5"></label>
+          </div>
+          <div class="row2">
+            <label>Work angle (°)<input id="wcWorkAngle" type="number" step="1"></label>
+            <label>Travel angle (°)<input id="wcTravelAngle" type="number" step="1"></label>
+          </div>
+          <div class="row2">
+            <label>Work tolerance (±°)<input id="wcWorkTol" type="number" min="0" step="0.5"></label>
+            <label>Travel tolerance (±°)<input id="wcTravelTol" type="number" min="0" step="0.5"></label>
+          </div>
+          <label class="check"><input id="wcOrient" type="checkbox"> Enforce welding orientation constraints</label>
+          <p id="wcOrientNote" class="hint"></p>
+        </fieldset>
+
+        <fieldset>
+          <legend>Evaluation settings</legend>
+          <div class="row3">
+            <label>Joint margin (%)<input id="wcMargin" type="number" min="0" max="49" step="1"></label>
+            <label>IK restarts<input id="wcRestarts" type="number" min="1" max="12" step="1"></label>
+            <label>Seed<input id="wcSeed" type="number" min="0" step="1"></label>
+          </div>
+          <label class="check"><input id="wcPath" type="checkbox"> Path continuity (every waypoint must connect)</label>
+          <div id="wcPathOpts">
+            <div class="row2">
+              <label>Max joint jump (°)<input id="wcJump" type="number" min="1" max="180" step="1"></label>
+              <label>Seeds per layer<input id="wcSeeds" type="number" min="0" max="6" step="1"></label>
+            </div>
+          </div>
+          <label class="check"><input id="wcCollision" type="checkbox"> Collision screening (sampled)</label>
+          <div id="wcCollisionOpts">
+            <div class="row2">
+              <label>Clearance threshold (mm)<input id="wcClearance" type="number" min="0" max="1000" step="1"></label>
+              <label>Resolution (rad)<input id="wcResolution" type="number" min="0.001" max="3.14" step="0.01"></label>
+            </div>
+            <label class="check"><input id="wcSelfCollision" type="checkbox"> Self-collision</label>
+            <label class="check"><input id="wcAdaptive" type="checkbox"> Adaptive sampling near low clearance</label>
+            <details class="advanced">
+              <summary>Advanced collision sampling</summary>
+              <div class="row3">
+                <label>Min resolution (rad)<input id="wcMinResolution" type="number" min="0.001" step="0.005"></label>
+                <label>Max samples<input id="wcMaxSamples" type="number" min="1" max="200" step="1"></label>
+                <label>Max refinements<input id="wcMaxRefinements" type="number" min="0" max="8" step="1"></label>
+              </div>
+            </details>
+          </div>
+          <label class="check"><input id="wcRobust" type="checkbox"> Robustness analysis (Monte Carlo)</label>
+          <div id="wcRobustOpts">
+            <div class="row2">
+              <label>Trials<input id="wcRobTrials" type="number" min="1" max="10000" step="1"></label>
+              <label>Seed<input id="wcRobSeed" type="number" min="0" step="1"></label>
+            </div>
+            <div class="row2">
+              <label>Required success (%)<input id="wcRobRate" type="number" min="0" max="100" step="1"></label>
+              <label>Max placements<input id="wcRobPlacements" type="number" min="1" max="100" step="1"></label>
+            </div>
+            <label class="check"><input id="wcRobCollision" type="checkbox"> Include sampled collision in each trial</label>
+            <details class="advanced">
+              <summary>Pose error ranges (symmetric ±)</summary>
+              <p class="hint">Base position ± mm (X, Y, Z)</p>
+              <div class="row3">
+                <label>Base X ±<input id="wcRobustBaseX" type="number" min="0" step="0.5"></label>
+                <label>Base Y ±<input id="wcRobustBaseY" type="number" min="0" step="0.5"></label>
+                <label>Base Z ±<input id="wcRobustBaseZ" type="number" min="0" step="0.5"></label>
+              </div>
+              <div class="row3">
+                <label>Base roll ±°<input id="wcRobustBaseRoll" type="number" min="0" step="0.5"></label>
+                <label>Base pitch ±°<input id="wcRobustBasePitch" type="number" min="0" step="0.5"></label>
+                <label>Base yaw ±°<input id="wcRobustBaseYaw" type="number" min="0" step="0.5"></label>
+              </div>
+              <p class="hint">Workpiece position ± mm (X, Y, Z)</p>
+              <div class="row3">
+                <label>Part X ±<input id="wcRobustPartX" type="number" min="0" step="0.5"></label>
+                <label>Part Y ±<input id="wcRobustPartY" type="number" min="0" step="0.5"></label>
+                <label>Part Z ±<input id="wcRobustPartZ" type="number" min="0" step="0.5"></label>
+              </div>
+            </details>
+          </div>
+          <label class="check"><input id="wcDense" type="checkbox"> Dense path validation</label>
+          <div id="wcDenseOpts">
+            <div class="row3">
+              <label>Dense factor<input id="wcDenseFactor" type="number" min="2" max="20" step="1"></label>
+              <label>Max placements<input id="wcDensePlacements" type="number" min="1" max="100" step="1"></label>
+              <label>Tool deviation gate (mm, blank = report only)<input id="wcMaxDeviation" type="number" min="0.001" step="0.1"></label>
+            </div>
+            <p class="hint">A dense pass is evidence at the stated spacing, not a proof. Tool deviation is sampled at segment interiors.</p>
+          </div>
+          <p id="wcDependencyNote" class="hint err" hidden></p>
+          <p class="hint">All enabled checks use the existing engine and return the same result
+            structure as premade scenarios. Sampled checks are not proofs.</p>
+        </fieldset>
+
+        <fieldset>
+          <legend>Test base pose <span class="unit">world, mm and deg</span></legend>
+          <div class="row3">
+            <label>X<input id="wcBaseX" type="number" step="10"></label>
+            <label>Y<input id="wcBaseY" type="number" step="10"></label>
+            <label>Z<input id="wcBaseZ" type="number" step="10"></label>
+          </div>
+          <label class="wide">Yaw (°)<input id="wcBaseYaw" type="number" step="5"></label>
+          <p class="hint">Search grid fills this pose when you press Inspect on a candidate.
+            Off-grid base values are allowed for one placement check.</p>
+        </fieldset>
+
+        <div class="actions">
+          <button id="wcCheck" type="button" class="primary">Evaluate placement</button>
+          <button id="wcSearch" type="button">Search grid</button>
+          <button id="wcRobustness" type="button">Run robustness</button>
+          <button id="wcValidation" type="button">Run dense check</button>
+        </div>
+      </div>
+    </aside>
+
     <section id="output" class="output">
-      <div class="card workcellcard">
+      <div class="card workcellcard" id="premadeWorkcellCard">
         <div class="runhead">
           <h2>Workcell plan view</h2>
           <label class="check inlinecheck"><input id="showReach" type="checkbox"> Show reach radius</label>
@@ -102,6 +382,34 @@
         <div class="legend" id="planLegend"></div>
       </div>
 
+      <div class="card workcellcard" id="customEditorCard" hidden>
+        <div class="runhead">
+          <h2>Workcell editor preview <span class="meta" id="wcPreviewMeta"></span></h2>
+          <label class="check inlinecheck"><input id="wcShowReach" type="checkbox"> Show reach radius</label>
+        </div>
+        <div class="wcviews">
+          <div class="wcview">
+            <h3>Plan view · world XY</h3>
+            <div id="wcPlanWrap" class="planwrap">
+              <svg id="wcPlan" role="img" aria-label="Editable plan view of the workpiece, fixtures, seam and base candidates"></svg>
+            </div>
+          </div>
+          <div class="wcview">
+            <h3>Elevation · world XZ</h3>
+            <div id="wcElevWrap" class="planwrap">
+              <svg id="wcElev" role="img" aria-label="Elevation view of the workpiece, fixtures, seam and base candidates"></svg>
+            </div>
+          </div>
+        </div>
+        <p id="wcPreviewNote" class="hint"></p>
+        <div class="legend" id="wcPrevLegend"></div>
+        <details class="wcframes">
+          <summary>Coordinate frames and geometry relationships</summary>
+          <div id="wcFrameInfo" class="configdetails"></div>
+        </details>
+        <div class="note" id="wcCompiledNote"></div>
+      </div>
+
       <div id="checkResult" class="resultSlot"></div>
       <div id="gridResult" class="resultSlot"></div>
       <div id="robustResult" class="resultSlot"></div>
@@ -109,8 +417,9 @@
 
       <div id="emptyState" class="card placeholder">
         <h2>No check yet</h2>
-        <p>Pick a scenario, then use <strong>Evaluate placement</strong> for one base pose or
-          <strong>Search grid</strong> for all base poses.</p>
+        <p>Pick a premade scenario, or switch to <strong>Custom workcell</strong> to build your own
+          workpiece, seam, fixtures and base search. Then use <strong>Evaluate placement</strong>
+          for one base pose or <strong>Search grid</strong> for all base poses.</p>
         <h3>How a base is judged</h3>
         <ul class="method">
           <li><b>All or nothing.</b> A base passes only when every check the scenario enables passes.</li>
@@ -123,5 +432,6 @@
   </main>
 
   <script src="/app.js"></script>
+  <script src="/workcell.js"></script>
 </body>
 </html>

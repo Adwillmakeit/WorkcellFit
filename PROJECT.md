@@ -742,3 +742,51 @@ Implemented December 2026.
   and no analytic branch completeness, path-continuous IK not in the oracle
   comparison. Full report and beginner notes: `docs/FK_IK_VALIDATION.md`.
 
+### 16.18 Custom workcell editor
+
+Implemented December 2026 on `feature/custom-workcell`.
+
+- **Layer, not a new engine.** `workcell.py` normalizes an engineering JSON
+  description (robot search, box workpiece, box fixtures, seam on a workpiece
+  face, collision and evaluation options), compiles it into the existing
+  scenario document and passes that document through `scenario.parse_scenario`.
+  The engine modules do not import `workcell.py`; all checks reuse the same
+  path, welding, collision, robustness and dense code.
+- **Frames.** World frame: metres, +Z up; editor fields use millimetres. Robot
+  base candidates are x, y, z and yaw with base +Z vertical. Workpiece frame:
+  origin at the box centre, +X length, +Y width, +Z height, pose stored as
+  `part.pose`. Seam points are `(u, v)` millimetres on one named face; the face
+  normal is the surface normal and waypoint order is travel. Faces map top and
+  bottom to local X/Y, left and right to local Y/Z, front and back to local
+  X/Z. Work and travel angles compile to the existing `process` welding block;
+  with orientation off, tool +Z is the inward face normal.
+- **Mounting limits.** Floor mounting supports a base search region with
+  z zero or positive. Fixed `custom_pose` compiles one upright base pose.
+  `wall` is accepted by normalization but rejected by the compiler with an
+  explicit message because the base grid stores only x, y, z and yaw, so a
+  tilted base +Z axis cannot be represented or validated.
+- **Fixtures and collision.** Boxes in the world frame. Participating objects
+  compile to `collision.fixtures`; the workpiece becomes fixture name
+  `workpiece` when enabled. Non-participating objects stay preview-only.
+  Each participating object can allow torch-side contact (ignore `wrist_3`).
+- **Preview.** `preview_geometry` computes world outlines, seam points, normal,
+  torch axis, workpiece frame axes, unique candidate XY and grid values. The
+  page draws plan (XY) and elevation (XZ) views from those values and shifts
+  an object on drag before sending the edited numbers to the server. No
+  kinematics or transforms are re-implemented in JavaScript.
+- **Export and reload.** Export is canonical existing-schema scenario YAML
+  plus a `# workcellfit-workcell-v1: <base64 JSON>` comment. It runs in the
+  CLI. Reload uses `yaml.safe_load` only, requires the YAML to parse as a
+  scenario, decodes the metadata, compiles it and requires the compiled
+  document to match the YAML values; paths are never read from the request.
+- **Premade copy.** `workcell_from_scenario` keeps world seam points, torch
+  axes, base grid, collision fixtures and enabled options, wraps the seam in
+  a new workpiece box and keeps the premade behaviour (part not in collision).
+- **API and UI limits.** `POST /api/workcells/compile`, `POST
+  /api/workcells/validate`, `GET /api/scenarios/<id>/workcell`; existing
+  evaluation endpoints accept `{"workcell": spec}`. Limits: UR10e only, max 8
+  fixtures, 200 waypoints, 5000 grid candidates (server candidate cap still
+  applies to checks), saved workcells in browser `localStorage`, import body
+  capped at 32 KiB. No CAD import, seam extraction, robot program, real-time
+  control or physics simulation. Tests: `tests/test_workcell.py`.
+
